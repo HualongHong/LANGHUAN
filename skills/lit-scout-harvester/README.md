@@ -12,7 +12,7 @@
 
 ### 1. 环境准备
 
-项目使用 Python 3.8+（开发环境为 Python 3.8 + venv）。
+项目使用 **Python 3.14+**（Windows、macOS、Linux 均使用 venv 隔离环境）。核心依赖提供 3.14 wheel；fastText 为可选增强，未安装时自动回退到 langdetect。
 
 #### 1.1 从源码安装
 
@@ -46,14 +46,14 @@ python -m pip install dist/lit_scout_harvester-0.3.0-py3-none-any.whl
 项目已打包为技能安装包，包含完整源码、配置、脚本与 wheel：
 
 ```bash
-# 解压
-unzip dist/lit-scout-harvester-skill.zip -d lit-scout-harvester
+# 解压（Python 标准库，三平台通用）
+python -m zipfile -e dist/lit-scout-harvester-skill.zip lit-scout-harvester
 
 # 安装依赖
 cd lit-scout-harvester
 python -m pip install -r requirements.txt
-# 或安装 wheel
-python -m pip install dist/lit_scout_harvester-0.3.0-py3-none-any.whl
+# 或安装包内 wheel（wheel 位于技能包根目录）
+python -m pip install lit_scout_harvester-0.3.0-py3-none-any.whl
 
 # 运行测试
 python -m pytest tests/unit -q
@@ -72,13 +72,15 @@ cp .env.example .env
 
 `.env` 已加入 `.gitignore`，不会被提交。
 
-### 3. 下载 fastText 语种模型（可选但推荐）
+### 3. 下载 fastText 语种模型（可选增强）
 
 ```bash
+# 仅当平台提供 wheel 或已具备 C 工具链时安装；失败可跳过并自动使用 langdetect
+python -m pip install fasttext-wheel
 python scripts/download_fasttext_model.py --verify --update-config config/default.yaml
 ```
 
-如果网络不稳定，也可以手动下载 [`lid.176.ftz`](https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.ftz) 放到 `data/cache/`。
+下载器会校验内置 SHA-256 并原子落盘，失败不会覆盖已有模型。如果网络不稳定，也可以手动下载 [`lid.176.ftz`](https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.ftz) 放到 `data/cache/`；复用前同样会校验哈希。
 
 ### 4. 运行提取
 

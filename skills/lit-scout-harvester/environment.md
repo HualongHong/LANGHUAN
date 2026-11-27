@@ -1,8 +1,9 @@
 # 环境快照与本地改动说明
 
-本文件记录**本机安装版**技能相对上游 `Lit-Scout-Harvester v0.3.0` 的差异、
-自带虚拟环境的构成，以及验证结论。上游源码在 `D:\opt\dev\LangHuan\Lit-Scout-Harvester`，
-分发包为 `dist/lit-scout-harvester-skill.zip`。
+本文件记录**历史本机安装版**技能相对上游 `Lit-Scout-Harvester v0.3.0` 的差异、
+当时虚拟环境的构成，以及验证结论。当前统一运行基线为 **Python 3.14+**，依赖以
+`requirements-agent.txt` 为准；下方 3.12 信息仅作历史快照。分发包为
+`dist/lit-scout-harvester-skill.zip`。
 
 ---
 
@@ -14,7 +15,7 @@
 | 虚拟环境 | `<技能根目录>\.venv`（**随技能自带**，不要用系统 python） |
 | 解释器 | `<技能根目录>\.venv\Scripts\python.exe` |
 | 基础解释器 | `D:\models\python312\python.exe`（CPython **3.12.9**，win-amd64） |
-| 系统默认 python | `C:\Python314\python.exe`（3.14，**不可用**：pandas<3 与 fasttext-wheel 无 cp314 wheel） |
+| 系统默认 python | `C:\Python314\python.exe`（历史记录时因旧 pandas 与强依赖 fastText 判定不可用；当前基线已支持 3.14，fastText 改为可选） |
 | site-packages 钩子 | `<venv>\Lib\site-packages\lit_scout_harvester_skill.pth` → 技能根目录 |
 
 `.pth` 钩子的作用：任意工作目录下用该解释器都能 `import lit_scout_harvester`（走技能源码树，
@@ -31,10 +32,10 @@ click 8.5.0       geopy 2.5.0        langdetect 1.0.9    fasttext-wheel 0.9.2
 pytest 9.1.1      pytest-asyncio 1.4.0
 ```
 
-完整清单见 `requirements-agent.txt`（与上游 `requirements.txt` 的差异：**pandas 放宽到
-`>=2.1,<3`**，因为上游 `<2.1` 没有 cp312 wheel；另加 pytest / pytest-asyncio）。
+当前清单见 `requirements-agent.txt`：直接复用 `requirements.txt`，统一要求 pandas
+`>=2.3,<3`，另加 pytest / pytest-asyncio；fastText 不再是强依赖。
 
-### 重建步骤
+### 历史重建步骤（Python 3.12 快照）
 
 ```powershell
 $skill = "C:\Users\hongh\.agents\skills\langhuan-lit-scout-harvester"

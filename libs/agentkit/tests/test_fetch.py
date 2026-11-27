@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from agentkit.fetch import FetchError, RawResponse, fetch
+from agentkit.fetch import FetchError, RawResponse, ResponseTooLarge, fetch
 from agentkit.quota import QuotaTracker
 
 
@@ -178,3 +178,18 @@ class TestBackoffRetries:
         fetch("https://example.org/", transport=fake, tracker=tracker, sleeper=lambda s: None)
         assert tracker.remaining == 3
         assert len(tracker.ledger) == 2
+
+
+class TestResponseSizeLimit:
+    def test_injected_transport_body_is_capped_too(self):
+        fake = FakeTransport([ok(b"12345")])
+        with pytest.raises(ResponseTooLarge, match="exceeds 4 bytes"):
+            fetch("https://example.org/x", transport=fake, max_bytes=4)
+        assert len(fake.calls) == 1
+
+    @pytest.mark.parametrize("limit", [0, -1, True, 1.5])
+    def test_invalid_limit_fails_before_network(self, limit):
+        fake = FakeTransport([])
+        with pytest.raises(ValueError, match="positive integer"):
+            fetch("https://example.org/x", transport=fake, max_bytes=limit)
+        assert fake.calls == []

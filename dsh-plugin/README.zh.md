@@ -27,7 +27,7 @@ Lit-Scout-Harvester 两段式标注（annotation → llm 主段；decision → l
 
 设计要点：
 
-- **密钥红线**：Config 只存 `apiKeyEnv`（环境变量**名**），永不存 key 本体——与内置 `dsh-llm-pi-ai` 的 `apiKeyEnv` 惯例一致（`role('credential-ref')`）。key 值维护在中央 `~/.agents/skills/langhuan.env`（见 `scripts/install_plugin.sh`）。
+- **密钥红线**：Config 只存 `apiKeyEnv`（环境变量**名**），永不存 key 本体——与内置 `dsh-llm-pi-ai` 的 `apiKeyEnv` 惯例一致（`role('credential-ref')`）。key 值维护在中央 `~/.agents/skills/langhuan.env`（见 `scripts/install_plugin.py`）。
 - **单向同步**：DSH 配置是本插件管辖区的事实来源；目标文件里 Python 侧新增的未知顶层字段、未知条目字段、以及 DSH 配置之外的本地新增条目，都会被原样保留（合并而非覆盖）。
 - **两条变更路径都会落盘**：① cordis.patch.yml 改动 → 插件重启 → `apply` 重跑；② 图形设置卡片保存 → settings 命名空间 user section（`~/.dsh/settings.yaml`）→ `onChange` 换源重同步（无重启）。内容未变化时跳过写入。
 - **宿主 fail-soft + 写前强校验**：apply 不让非法配置导致宿主崩溃，但底层 `syncProvidersJson` 会以 `INVALID_INPUT` 中止落盘；图形卡片写入经 settings `validate` 钩子在持久化**之前**拒绝（草稿保留、最后有效值不变），错误同样会被 Python 侧 `validate()` / `save_registry()` 复核。

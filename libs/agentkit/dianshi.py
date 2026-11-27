@@ -45,7 +45,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from agentkit.cache import CacheManager
-from agentkit.fetch import no_redirect_opener
+from agentkit.fetch import DEFAULT_MAX_RESPONSE_BYTES, no_redirect_opener, read_response_limited
 
 logger = logging.getLogger(__name__)
 
@@ -71,15 +71,28 @@ class RawResponse:
 
 
 def default_transport(
-    method: str, url: str, headers: Mapping[str, str], body: Optional[bytes], timeout: float
+    method: str,
+    url: str,
+    headers: Mapping[str, str],
+    body: Optional[bytes],
+    timeout: float,
+    max_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
 ) -> RawResponse:
     """urllib 诚实实现：不伪造 UA，3xx 原样返回。"""
     request = urllib.request.Request(url, data=body, headers=dict(headers), method=method)
     try:
         with _OPENER.open(request, timeout=timeout) as resp:
-            return RawResponse(status=resp.status, headers=dict(resp.headers), body=resp.read())
+            return RawResponse(
+                status=resp.status,
+                headers=dict(resp.headers),
+                body=read_response_limited(resp, max_bytes),
+            )
     except urllib.error.HTTPError as exc:
-        return RawResponse(status=exc.code, headers=dict(exc.headers or {}), body=exc.read() or b"")
+        return RawResponse(
+            status=exc.code,
+            headers=dict(exc.headers or {}),
+            body=read_response_limited(exc, max_bytes),
+        )
     except urllib.error.URLError as exc:
         raise ConnectionError(f"network error: {exc}") from exc
 

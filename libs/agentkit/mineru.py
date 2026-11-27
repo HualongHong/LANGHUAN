@@ -47,7 +47,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, Mapping, Optional
 
-from agentkit.fetch import no_redirect_opener
+from agentkit.fetch import ResponseTooLarge, no_redirect_opener, read_response_limited
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +60,9 @@ ENV_TOKEN_BASE = "MINERU_TOKEN_BASE_URL"
 #: flash 档限制（官方 docs）：超限会被服务端以 -30001/-30003 拒绝，
 #: auto 档据此直接跳过（不浪费一次请求）。
 FLASH_MAX_BYTES = 10 * 1024 * 1024
+TOKEN_MAX_RESULT_BYTES = 512 * 1024 * 1024
+TOKEN_MAX_RESULT_FILES = 10_000
+TOKEN_MAX_RESULT_MEMBER_BYTES = 128 * 1024 * 1024
 TOKEN_DAILY_PAGE_LIMIT = 1000
 
 #: token 档轮询中的"未完成"状态。
@@ -115,15 +118,30 @@ class RawResponse:
 
 
 def default_transport(
-    method: str, url: str, headers: Mapping[str, str], body: Optional[bytes], timeout: float
+    method: str,
+    url: str,
+    headers: Mapping[str, str],
+    body: Optional[bytes],
+    timeout: float,
+    max_bytes: int = TOKEN_MAX_RESULT_BYTES,
 ) -> RawResponse:
     """urllib 诚实实现：不伪造 UA，3xx 原样返回（MinerU 端点无重定向需求）。"""
     request = urllib.request.Request(url, data=body, headers=dict(headers), method=method)
     try:
         with _OPENER.open(request, timeout=timeout) as resp:
-            return RawResponse(status=resp.status, headers=dict(resp.headers), body=resp.read())
+            return RawResponse(
+                status=resp.status,
+                headers=dict(resp.headers),
+                body=read_response_limited(resp, max_bytes),
+            )
     except urllib.error.HTTPError as exc:
-        return RawResponse(status=exc.code, headers=dict(exc.headers or {}), body=exc.read() or b"")
+        try:
+            error_body = read_response_limited(exc, max_bytes)
+        except ResponseTooLarge as too_large:
+            raise MinerUError(str(too_large)) from too_large
+        return RawResponse(status=exc.code, headers=dict(exc.headers or {}), body=error_body)
+    except ResponseTooLarge as exc:
+        raise MinerUError(str(exc)) from exc
     except urllib.error.URLError as exc:
         raise MinerUError(f"network error: {exc}") from exc
 
@@ -613,21 +631,43 @@ def _doc_from_zip_bytes(body: bytes, mode: str, task_id: str) -> MinerUDoc:
     """token 档 zip → MinerUDoc：full.md 为主，content_list.json 与图片随附。"""
     import io
 
+    if len(body) > TOKEN_MAX_RESULT_BYTES:
+        raise MinerUError(f"result zip exceeds {TOKEN_MAX_RESULT_BYTES} bytes")
     markdown = ""
     content_list_json: Optional[str] = None
     images: Dict[str, bytes] = {}
     meta: Dict[str, object] = {}
     try:
         with zipfile.ZipFile(io.BytesIO(body)) as zf:
-            for name in zf.namelist():
+            infos = zf.infolist()
+            if len(infos) > TOKEN_MAX_RESULT_FILES:
+                raise MinerUError(f"result zip contains too many files ({len(infos)})")
+            total_size = sum(info.file_size for info in infos if not info.is_dir())
+            if total_size > TOKEN_MAX_RESULT_BYTES:
+                raise MinerUError(f"result zip expands beyond {TOKEN_MAX_RESULT_BYTES} bytes")
+            for info in infos:
+                if info.is_dir():
+                    continue
+                if info.file_size > TOKEN_MAX_RESULT_MEMBER_BYTES:
+                    raise MinerUError(f"result zip member is too large: {info.filename!r}")
+                name = info.filename
                 base = name.rsplit("/", 1)[-1]
                 if base.endswith(".md") and not markdown:
-                    markdown = zf.read(name).decode("utf-8", errors="replace")
+                    with zf.open(info) as member:
+                        markdown = read_response_limited(
+                            member, TOKEN_MAX_RESULT_MEMBER_BYTES
+                        ).decode("utf-8", errors="replace")
                 elif base.endswith("_content_list.json") and content_list_json is None:
-                    content_list_json = zf.read(name).decode("utf-8", errors="replace")
+                    with zf.open(info) as member:
+                        content_list_json = read_response_limited(
+                            member, TOKEN_MAX_RESULT_MEMBER_BYTES
+                        ).decode("utf-8", errors="replace")
                 elif base.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
-                    images[name] = zf.read(name)
-    except zipfile.BadZipFile as exc:
+                    with zf.open(info) as member:
+                        images[name] = read_response_limited(member, TOKEN_MAX_RESULT_MEMBER_BYTES)
+    except ResponseTooLarge as exc:
+        raise MinerUError(f"result zip member exceeds in-memory limit: {exc}") from exc
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError) as exc:
         raise MinerUError(f"result zip corrupt: {exc}") from exc
     if not markdown.strip():
         raise MinerUError("result zip contains no markdown")

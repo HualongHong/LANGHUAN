@@ -48,6 +48,7 @@ window.__ModuleLoader__.load({
      */
     const inject = ['slots', 'locale'];
 
+    const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
     const BOOL_FIELDS = new Set(['enabled', 'supportsLogprobs', 'reserved']);
     /** 可编辑字段（apiKeyEnv/type/reserved 只读展示）。 */
     const EDITABLE_FIELDS = ['operator', 'baseUrl', 'models', 'enabled', 'supportsLogprobs', 'note'];
@@ -83,7 +84,8 @@ window.__ModuleLoader__.load({
       roleDisabled: '未启用',
       roleReserved: '预留入口，禁止选用',
       roleNoLogprobs: '不支持 logprobs',
-      invalidEnabled: 'Base URL 必须是合法的 http(s) 地址（启用时必填）',
+      invalidEnabled: 'Base URL 必须是不含账号密码的合法 http(s) 地址（启用时必填）',
+      invalidEnvName: '密钥环境变量名只能包含字母、数字和下划线，且不能以数字开头',
       tunnelBadge: '隧道',
       tunnelSummaryMissing: 'SSH 参数待填',
       apiKeyEnvHint: '只读：key 的值填在 ~/.agents/skills/langhuan.env（单一事实来源，硬链接分发给各 langhuan-* 技能）。',
@@ -118,7 +120,8 @@ window.__ModuleLoader__.load({
       roleDisabled: 'not enabled',
       roleReserved: 'reserved route, selection disabled',
       roleNoLogprobs: 'logprobs unsupported',
-      invalidEnabled: 'Base URL must be a valid http(s) URL and is required when enabled',
+      invalidEnabled: 'Base URL must be a valid http(s) URL without embedded credentials and is required when enabled',
+      invalidEnvName: 'API-key env var names may contain only letters, digits and underscores, and cannot start with a digit',
       tunnelBadge: 'tunnel',
       tunnelSummaryMissing: 'SSH params to fill',
       apiKeyEnvHint: 'Read-only: put the key value in ~/.agents/skills/langhuan.env (single source of truth, hard-linked into every langhuan-* skill).',
@@ -152,7 +155,8 @@ window.__ModuleLoader__.load({
       if (typeof value !== 'string' || !/^https?:\/\/[^/\s]/i.test(value)) return false;
       try {
         const url = new URL(value);
-        return (url.protocol === 'http:' || url.protocol === 'https:') && Boolean(url.hostname);
+        return (url.protocol === 'http:' || url.protocol === 'https:')
+          && Boolean(url.hostname) && !url.username && !url.password;
       } catch {
         return false;
       }
@@ -178,6 +182,9 @@ window.__ModuleLoader__.load({
           for (const field of ['remotePort', 'localPort']) {
             if (entry[field] !== undefined && !isPort(entry[field], true)) errors.push({ target: 'providers.' + id + '.' + field, message: 'port-range' });
           }
+        }
+        if (entry.apiKeyEnv && !ENV_VAR_NAME_RE.test(entry.apiKeyEnv)) {
+          errors.push({ target: 'providers.' + id + '.apiKeyEnv', message: 'invalid-env-name' });
         }
         if (entry.enabled) {
           if (!entry.baseUrl) errors.push({ target: 'providers.' + id, message: 'empty baseUrl' });
@@ -317,7 +324,8 @@ window.__ModuleLoader__.load({
               }
             }
             for (const field of READONLY_FIELDS) {
-              row.fields[field] = { text: this.formatField(field, entry[field]), staged: false, invalid: false, overridden: false };
+              const invalid = errors.some((e) => e.target === 'providers.' + id + '.' + field);
+              row.fields[field] = { text: this.formatField(field, entry[field]), staged: false, invalid, overridden: false };
             }
             providers[id] = row;
           }
@@ -528,7 +536,10 @@ window.__ModuleLoader__.load({
           invalidText: t('invalidEnabled'), onEdit: edit('baseUrl')
         })),
         react.createElement('td', { style: S.td },
-          react.createElement(FieldInput, { field: f('apiKeyEnv'), disabled, readOnly: true, onEdit: () => {} }),
+          react.createElement(FieldInput, {
+            field: f('apiKeyEnv'), disabled, readOnly: true, invalid: f('apiKeyEnv').invalid,
+            invalidText: t('invalidEnvName'), onEdit: () => {}
+          }),
           react.createElement('p', { style: S.hint }, t('apiKeyEnvHint'))),
         react.createElement('td', { style: S.td }, react.createElement(FieldInput, { field: f('models'), disabled, onEdit: edit('models') })),
         react.createElement('td', { style: S.td, title: 'supportsLogprobs' }, react.createElement(BoolBox, {

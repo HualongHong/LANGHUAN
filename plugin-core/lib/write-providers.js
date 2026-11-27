@@ -10,7 +10,17 @@
  *   以及 DSH 配置中不存在的本地新增条目，全部原样保留。
  */
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import {
+  closeSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { EOL, homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -104,19 +114,24 @@ export function buildProvidersDocument({ providers, annotationProvider, decision
   return { data, text: JSON.stringify(data, null, 2).split('\n').join(EOL) + EOL };
 }
 
+function readExistingSnapshot(targetPath) {
+  let text;
+  try {
+    text = readFileSync(targetPath, 'utf8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { data: null, text: null };
+    throw error;
+  }
+  return { data: JSON.parse(text), text };
+}
+
 /**
- * 读出现有 providers.json（缺失返回 null；坏 JSON 抛 SyntaxError 由调用方决定）。
+ * 读出现有 providers.json（缺失返回 null；坏 JSON 或读取错误原样抛出）。
  * @param {string} targetPath
  * @returns {Record<string, any> | null}
  */
 export function readExisting(targetPath) {
-  let text;
-  try {
-    text = readFileSync(targetPath, 'utf8');
-  } catch {
-    return null;
-  }
-  return JSON.parse(text);
+  return readExistingSnapshot(targetPath).data;
 }
 
 /**
@@ -137,21 +152,26 @@ export function resolveProvidersPath(skillsDir) {
 export function syncProvidersJson(skillsDir, configSlice) {
   assertValidConfig(configSlice);
   const path = resolveProvidersPath(skillsDir);
-  let existing = null;
-  try {
-    existing = readExisting(path);
-  } catch {
-    existing = null; // 坏 JSON 按无文件处理：本插件写的是合法出厂结构
-  }
-  const { data, text } = buildProvidersDocument({ ...configSlice, existing });
-  let previousText = null;
-  try {
-    previousText = readFileSync(path, 'utf8');
-  } catch {}
-  if (previousText === text) return { path, changed: false, data };
+  const snapshot = readExistingSnapshot(path);
+  const { data, text } = buildProvidersDocument({ ...configSlice, existing: snapshot.data });
+  if (snapshot.text === text) return { path, changed: false, data };
   mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, text, 'utf8');
-  renameSync(tmp, path);
+  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  let fd;
+  try {
+    fd = openSync(tmp, 'wx', 0o600);
+    writeFileSync(fd, text, 'utf8');
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    renameSync(tmp, path);
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+    try {
+      unlinkSync(tmp);
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+  }
   return { path, changed: true, data };
 }

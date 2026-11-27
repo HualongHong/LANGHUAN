@@ -36,7 +36,12 @@ test('自定义 provider 省略端口时沿用既有默认', () => {
 });
 
 test('启用入口拒绝非 http(s) 与畸形 endpoint', () => {
-  for (const baseUrl of ['ftp://example.com/v1', 'not a url', 'https:///missing-host']) {
+  for (const baseUrl of [
+    'ftp://example.com/v1',
+    'not a url',
+    'https:///missing-host',
+    'https://user:secret@example.com/v1',
+  ]) {
     const config = validConfig();
     config.providers.deepseek.baseUrl = baseUrl;
     const errors = core.validateConfig(config);

@@ -61,12 +61,15 @@ license: MIT
 
 ### 2.1 环境与密钥
 
+运行基线为 Python 3.14+，Windows、macOS、Linux 均使用独立 venv。
+
 ```bash
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env   # 填入 DEEPSEEK_API_KEY（默认 DeepSeek，可换其他 OpenAI 兼容接口）
 
-# 可选但推荐：下载 fastText 语种模型
+# 可选增强：平台支持时安装 fastText；不安装会自动回退 langdetect
+python -m pip install fasttext-wheel
 python scripts/download_fasttext_model.py --verify --update-config config/default.yaml
 ```
 

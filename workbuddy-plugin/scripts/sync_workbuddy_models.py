@@ -55,7 +55,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -217,6 +216,7 @@ def atomic_write(path: Path, text: str) -> None:
 def build_entries(providers: list[dict], env_file_vars: dict[str, str]) -> list[dict]:
     """过滤 + 展开 (provider, model) → WorkBuddy 条目。跳过类记日志。"""
     entries: list[dict] = []
+    seen_ids: dict[str, str] = {}
     for p in providers:
         pid = str(p.get("id") or "?")
         ptype = str(field(p, "type", "type") or "")
@@ -251,9 +251,16 @@ def build_entries(providers: list[dict], env_file_vars: dict[str, str]) -> list[
             model = str(model).strip()
             if not model:
                 continue
+            entry_id = (f"{LANGHUAN_PREFIX}{sanitize_id_component(pid)}--"
+                        f"{sanitize_id_component(model)}")
+            source = f"{pid!r}/{model!r}"
+            if entry_id in seen_ids:
+                raise ValueError(
+                    f"WorkBuddy 条目 ID 冲突: {entry_id!r}（{seen_ids[entry_id]} 与 {source}）"
+                )
+            seen_ids[entry_id] = source
             entry = {
-                "id": f"{LANGHUAN_PREFIX}{sanitize_id_component(pid)}--"
-                      f"{sanitize_id_component(model)}",
+                "id": entry_id,
                 "name": f"{operator} · {model}",
                 "vendor": "Custom",
                 "url": normalize_base_url(base_url),
@@ -317,7 +324,11 @@ def main(argv: list[str]) -> int:
 
     # ---- 生成条目 ----
     env_file_vars = load_env_vars(args.env)
-    new_entries = build_entries(providers, env_file_vars)
+    try:
+        new_entries = build_entries(providers, env_file_vars)
+    except ValueError as exc:
+        print(f"[ERROR] 生成 WorkBuddy 条目失败：{exc}")
+        return 1
     if not new_entries:
         print("[WARN] 没有可导出的 (provider, model) 组合——"
               "请检查 providers.json 是否有 enabled 且配了 models 的供应商")
@@ -346,12 +357,19 @@ def main(argv: list[str]) -> int:
         return 0
 
     # ---- 写盘：.bak + 原子写 ----
-    models_path.parent.mkdir(parents=True, exist_ok=True)
-    if models_path.exists():
-        shutil.copy2(models_path, str(models_path) + ".bak")
-        print(f"[BACKUP] {models_path}.bak")
-    text = json.dumps(merged, ensure_ascii=False, indent=2) + "\n"
-    atomic_write(models_path, text)
+    try:
+        models_path.parent.mkdir(parents=True, exist_ok=True)
+        if models_path.exists():
+            backup = Path(str(models_path) + ".bak")
+            atomic_write(backup, models_path.read_text(encoding="utf-8"))
+            backup.chmod(0o600)
+            print(f"[BACKUP] {backup}")
+        text = json.dumps(merged, ensure_ascii=False, indent=2) + "\n"
+        atomic_write(models_path, text)
+        models_path.chmod(0o600)
+    except OSError as exc:
+        print(f"[ERROR] 写入 WorkBuddy 配置失败：{exc}")
+        return 1
     print(f"[WRITE] {models_path}（{len(merged)} 条，原子写）")
     print()
     print("下一步：完全退出 WorkBuddy（托盘图标右键退出，仅关窗口不生效），"

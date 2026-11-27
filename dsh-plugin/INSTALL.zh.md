@@ -56,7 +56,7 @@ pnpm add <LANGHUAN_REPO>/dsh-plugin
         # providers: {...}  # 需要改运营商入口时按 README「修改运营商配置」整段列出
 ```
 
-`config` 整段可省略（走出厂默认：7 预置 + deepseek/deepseek 角色 + `~/.agents/skills`）。
+`config` 整段可省略（走出厂默认：11 预置 + deepseek/deepseek 角色 + `~/.agents/skills`）。
 
 > **⚠️ 重复条目事故（2026-11-07 实机踩坑）**：0.2.x 上设置卡片保存时，
 > Host 会自行把配置物化为 `cordis.patch.yml` 里一条**带 config 的普通
@@ -66,7 +66,9 @@ pnpm add <LANGHUAN_REPO>/dsh-plugin
 > 对策：首次安装加一次即可；一旦发现重复，**完全退出 Desktop** 后删除
 > 手动 insert 块（保留 Host 写入的带 config 条目）。判断插件是否活着，
 > 看 `~/.langhuan/dsh-plugin.log` 的 boot/attach 诊断行（插件自带，不依赖
-> 宿主日志通道）。
+> 宿主日志通道）。POSIX 下目录/文件收紧为 0700/0600；单文件超过 256 KiB
+> 自动轮转为 `dsh-plugin.log.1`，仅保留一份旧日志。诊断只记录错误类型和代码，
+> 不记录完整异常堆栈；日志不可写不会阻断宿主启动。
 
 ### 4. 启动 Desktop 并验证
 

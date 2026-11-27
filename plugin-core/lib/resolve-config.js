@@ -14,6 +14,8 @@ export const PROVIDER_TYPES = /** @type {const} */ ([
   'model_deployment',
 ]);
 
+const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 const ENTRY_DEFAULTS = {
   operator: '',
   type: 'openai_compatible',
@@ -124,7 +126,8 @@ function isHttpEndpoint(value) {
   if (typeof value !== 'string' || !/^https?:\/\/[^/\s]/i.test(value)) return false;
   try {
     const url = new URL(value);
-    return (url.protocol === 'http:' || url.protocol === 'https:') && Boolean(url.hostname);
+    return (url.protocol === 'http:' || url.protocol === 'https:')
+      && Boolean(url.hostname) && !url.username && !url.password;
   } catch {
     return false;
   }
@@ -156,9 +159,12 @@ export function validateConfig(config) {
         if (entry[field] !== undefined && !isPort(entry[field], true)) errors.push(`INVALID_INPUT: provider '${id}' 的 ${field} 必须是 0 或 1-65535 的整数`);
       }
     }
+    if (entry.apiKeyEnv && !ENV_VAR_NAME_RE.test(entry.apiKeyEnv)) {
+      errors.push(`INVALID_INPUT: provider '${id}' 的 apiKeyEnv 必须是合法的环境变量名`);
+    }
     if (entry.enabled) {
       if (!entry.baseUrl) errors.push(`provider '${id}' 已启用但 baseUrl 为空`);
-      else if (entry.type !== 'stdio' && !isHttpEndpoint(entry.baseUrl)) errors.push(`INVALID_INPUT: provider '${id}' 的 baseUrl 必须是合法的 http(s) URL`);
+      else if (entry.type !== 'stdio' && !isHttpEndpoint(entry.baseUrl)) errors.push(`INVALID_INPUT: provider '${id}' 的 baseUrl 必须是合法且不含账号密码的 http(s) URL`);
       if (!entry.apiKeyEnv) errors.push(`provider '${id}' 已启用但 apiKeyEnv 为空`);
       if (entry.type === 'ssh_tunnel') {
         if (!entry.sshHost) errors.push(`provider '${id}' 已启用（ssh_tunnel）但 sshHost 为空`);

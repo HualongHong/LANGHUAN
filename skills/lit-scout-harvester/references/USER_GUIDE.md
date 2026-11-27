@@ -44,14 +44,14 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-已验证环境：Python 3.8.10 + Windows 10/11。
+当前运行基线：Python 3.14+；Windows、macOS、Linux 均使用 venv 隔离环境。核心依赖不强制安装 fastText，缺失时自动回退 langdetect。
 
 ### 2.2 技能安装包（推荐）
 
 项目已打包为技能安装包 `dist/lit-scout-harvester-skill.zip`，可直接分发到其他 Agent：
 
 ```bash
-unzip dist/lit-scout-harvester-skill.zip -d lit-scout-harvester
+python -m zipfile -e dist/lit-scout-harvester-skill.zip lit-scout-harvester
 cd lit-scout-harvester
 python -m pip install -r requirements.txt
 python -m pytest tests/unit -q
@@ -70,13 +70,15 @@ DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
 
 如果使用其他 OpenAI 兼容接口，可在 `config/default.yaml` 中修改 `llm` 配置。
 
-### 2.4 下载 fastText 语种模型（可选但推荐）
+### 2.4 下载 fastText 语种模型（可选增强）
 
 ```bash
+# 仅当平台提供 wheel 或已具备 C 工具链时安装；失败可跳过并自动使用 langdetect
+python -m pip install fasttext-wheel
 python scripts/download_fasttext_model.py --verify --update-config config/default.yaml
 ```
 
-该命令会下载 `lid.176.ftz`（约 1 MB）到 `data/cache/`，验证模型可加载，并把路径写入 `config/default.yaml` 的 `skeleton.language_model_path`。网络不稳定时，可手动下载模型后放到 `data/cache/lid.176.ftz`。
+该命令会下载 `lid.176.ftz`（约 1 MB）到 `data/cache/`，验证模型可加载，并把路径写入 `config/default.yaml` 的 `skeleton.language_model_path`。下载器仅接受 HTTPS，限制文件大小并校验内置 SHA-256；断流、超限或哈希错配不会覆盖已有模型，配置写入也采用原子替换。网络不稳定时，可手动下载模型后放到 `data/cache/lid.176.ftz`，主程序会在复用前校验其哈希。
 
 ---
 
@@ -232,6 +234,16 @@ python scripts/loop_engineering/execute_update.py
 ```
 
 详见 [`LOOP_ENGINEERING.md`](LOOP_ENGINEERING.md)。
+
+自定义验证默认按参数数组执行、不调用 shell，可用 `--validate-timeout` 限制时长：
+
+```bash
+python scripts/loop_engineering/execute_update.py \
+  --validate-command "python -m pytest tests/unit/test_loop_engineering.py -q" \
+  --validate-timeout 180
+```
+
+只有确需管道等 shell 语法且命令完全可信时才加 `--validate-shell`。计划只能修改 `update_plan` 同级工作根目录内的 schema；`plan_id` 不能含路径分隔符。更新、备份和验证失败恢复均为原子写，验证命令超时会终止其进程树。
 
 ---
 

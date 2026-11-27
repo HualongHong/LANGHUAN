@@ -5,8 +5,8 @@
 [![suite](https://img.shields.io/badge/suite-0.1.0--dev-blue)](suite.yaml)
 [![python](https://img.shields.io/badge/python-%3E%3D3.14-3776AB?logo=python&logoColor=white)](suite.yaml)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![members](https://img.shields.io/badge/skills-4-orange)](#成员技能)
-[![tests](https://img.shields.io/badge/tests-LSH%20381%20%C2%B7%20agentkit%2080-brightgreen)](#开发)
+[![members](https://img.shields.io/badge/skills-5-orange)](#成员技能)
+[![tests](https://img.shields.io/badge/tests-LSH%20590%20%C2%B7%20agentkit%20153-brightgreen)](#开发)
 [![agent-bridge](https://img.shields.io/badge/API%20key-%E5%8F%AF%E9%9B%B6key%E8%BF%90%E8%A1%8C%20(agent__bridge)-inactive)](#共享层agentkit)
 
 LangHuan 是一套面向公共数据库、文献信息与战略情报的**模块化 Agent 技能套件**，面向 DSH、Kimi、TRAE、Codex 等宿主 Agent 调用。套件采用功能导向的组件化设计：各技能组件可独立运行、独立复用，也可协同构成完整工作流；共享代码沉淀在 `libs/agentkit/`，构建时 vendor 进各技能 zip，运行时自包含、不依赖包索引。
@@ -19,6 +19,7 @@ LangHuan 是一套面向公共数据库、文献信息与战略情报的**模块
 | **langhuan-archive-plate-assembler** | 0.1.0-dev | 🔧 in-development | 从野外图鉴类书籍（图文混排）提取物种名称/描述，识别裁切物种图片，组装结构化物种鉴别数据库 |
 | **langhuan-anchor-verify-strategizer** | 1.1.1 | ✅ released | 基于 LLM 公开信息锚点 + 人工验证双轨制，评估企业与研究机构建立排他性产学研合作的可行性，输出 SWOT × 排他性分析报告（聚焦碳足迹/减碳绿碳/碳金融） |
 | **langhuan-peer-collab-strategizer** | 0.1.0 | 🔧 in-development | 面向高校团队间非排他性学术合作的策略分析：ORCID/ResearchGate 成果聚合、独立性保持与互补性评估（与 AVS 方法论对位） |
+| **langhuan-percolation-scout** | 0.1.0 | 🔧 in-development | 两阶段方法论与覆盖率门禁，用于评估选题探索覆盖并衔接合作评估流程 |
 
 所有技能的分发名统一带 `langhuan-` 前缀，保持套件整齐可识别。
 
@@ -45,13 +46,14 @@ Lit-Scout-Harvester 的标注方法学来自万级文献真实标注项目的经
 
 ### 方式一：一键安装整个套件（推荐）
 
-`scripts/install_plugin.sh` 把 LangHuan 作为**一个整体**安装：解压全部 4 个技能 + 创建统一密钥配置（key 只需填一处）。
+`scripts/install_plugin.py` 把 LangHuan 作为**一个整体**安装：安全解压全部 5 个技能 + 创建统一密钥配置（key 只需填一处）。仅依赖 Python 标准库，Windows、macOS、Linux 使用同一入口；`scripts/install_plugin.sh` 保留为兼容包装。
 
 ```bash
 git clone git@github.com:HualongHong/LANGHUAN.git && cd LANGHuan
 
 # 安装全部技能到宿主技能目录（默认 ~/.agents/skills，可用 --target 指定）
-bash scripts/install_plugin.sh install
+# Windows 可用 python 或 py -3；macOS / Linux 通常用 python3
+python scripts/install_plugin.py install
 
 # 只需在这一个文件里填 API key（DeepSeek / MiniMax / Qwen / OpenAlex 邮件占位）
 vim ~/.agents/skills/langhuan.env
@@ -59,7 +61,7 @@ vim ~/.agents/skills/langhuan.env
 # 重启宿主 Agent（DSH / Kimi / TRAE / Codex）即可按 triggers 唤起 4 个技能
 ```
 
-key 管理是**单入口**的：中央文件 `~/.agents/skills/langhuan.env` 经**硬链接**分发给各 `langhuan-*/.env`——改中央文件即实时改全部，无需同步操作；若硬链接失效（跨卷/文件被复制），跑一次 `bash scripts/install_plugin.sh sync-env` 重建。不填 key 也能运行：技能自动走 agent_bridge 零 key 模式（模型调用由宿主 Agent 完成）。
+key 管理是**单入口**的：中央文件 `~/.agents/skills/langhuan.env` 经**硬链接**分发给各 `langhuan-*/.env`——改中央文件即实时改全部，无需同步操作；若硬链接失效（跨卷/文件被复制），跑一次 `python scripts/install_plugin.py sync-env` 重建。不填 key 也能运行：技能自动走 agent_bridge 零 key 模式（模型调用由宿主 Agent 完成）。升级会保留中央密钥、LSH 用户版 `config/providers.json` 和未知数据文件；安装器拒绝路径穿越、链接/junction、特殊文件、Windows/macOS 路径冲突及超限归档；全部包解压校验成功后才开始安装，重复安装会跳过内容未变的文件。上一版清单中有、但新版已删除的包文件会移至 `.langhuan-backups/<安装批次>/`，不会静默删除；损坏或越界的旧清单会在写入前中止升级。
 
 ### 方式二补充：宿主插件形态（设置卡片 / 配置同步）
 
@@ -158,10 +160,17 @@ LSH 另提供非交互入口 `scripts/agent_run.py`（collect/apply 两段式，
 ## 开发
 
 ```bash
-# 测试（用各技能自己的 3.14 venv，PYTHONPATH 带 libs/agentkit；基线见 suite.yaml test_baseline）
-cd skills/lit-scout-harvester && PYTHONPATH=".;../../libs" ./.venv/Scripts/python.exe -B -m pytest tests -q   # 450 tests
-cd skills/archive-plate-assembler && PYTHONPATH=".;../../libs" ./.venv/Scripts/python.exe -B -m pytest tests -q   # 160 tests
+# 在隔离 venv 安装依赖与共享库（Windows 可用 py -3，macOS/Linux 通常用 python3）
+python -m pip install -r skills/lit-scout-harvester/requirements-agent.txt
+python -m pip install ./libs/agentkit
+
+# 以下命令三平台一致，分别在本目录、libs、技能目录执行
+python -B -m pytest scripts/tests workbuddy-plugin/tests kimi-plugin/tests -q
+cd libs && python -B -m pytest agentkit/tests -q
+cd ../skills/lit-scout-harvester && python -B -m pytest tests -q
 ```
+
+[CI 工作流](.github/workflows/ci.yml)在 Windows、macOS、Linux 上分别运行主套件与 APA 测试、Node 宿主测试、全量构建、密钥扫描和真实安装冒烟；不读取任何仓库密钥。
 
 ```
 LangHuan/
@@ -178,7 +187,7 @@ LangHuan/
 - archive-plate-assembler：图版裁切完善与打包；
 - 两段式架构与候选收窄在真实语料上的基准评测；
 - 宿主凭据 broker（DSH Capsule 类）对接；
-- CI 门禁：测试与仓库不变量校验纳入 GitHub Actions。
+- 真实 Windows/macOS 宿主 UI 与外部服务凭据流程实机验收。
 
 ## 许可
 

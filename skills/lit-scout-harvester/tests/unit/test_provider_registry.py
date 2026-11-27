@@ -168,12 +168,36 @@ def test_validate_enabled_missing_base_url():
     assert any("minimax" in e and "base_url" in e for e in errors)
 
 
-@pytest.mark.parametrize("url", ["ftp://example.com/v1", "not a url", "https:///missing-host"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "ftp://example.com/v1",
+        "not a url",
+        "https:///missing-host",
+        "https://user:secret@example.com/v1",
+        "https://token@example.com/v1",
+    ],
+)
 def test_validate_rejects_non_http_or_malformed_enabled_endpoint(url):
     registry = pr.default_registry()
     registry.get("deepseek").base_url = url
     errors = pr.validate(registry)
     assert any("INVALID_INPUT" in error and "base_url" in error for error in errors)
+
+
+@pytest.mark.parametrize("name", ["1KEY", "KEY-WITH-DASH", "KEY=OTHER", "KEY\nINJECTED=1", "KEY WITH SPACE", 42])
+def test_validate_rejects_invalid_api_key_env_name(name):
+    registry = pr.default_registry()
+    registry.get("deepseek").api_key_env = name
+    errors = pr.validate(registry)
+    assert any("INVALID_INPUT" in error and "api_key_env" in error for error in errors)
+
+
+@pytest.mark.parametrize("name", ["_PRIVATE_KEY", "KEY2", "lower_case"])
+def test_validate_accepts_portable_api_key_env_name(name):
+    registry = pr.default_registry()
+    registry.get("deepseek").api_key_env = name
+    assert pr.validate(registry) == []
 
 
 def test_validate_allows_disabled_placeholder_endpoint():
@@ -217,6 +241,24 @@ def test_save_registry_invalid_input_does_not_overwrite(tmp_path):
     with pytest.raises(pr.RegistryError, match="INVALID_INPUT"):
         pr.save_registry(out, registry)
     assert out.read_text(encoding="utf-8") == "original"
+
+
+def test_atomic_write_failure_preserves_target_and_cleans_unique_tmp(tmp_path, monkeypatch):
+    out = tmp_path / "providers.json"
+    out.write_text("original", encoding="utf-8")
+    legacy_tmp = tmp_path / "providers.json.tmp"
+    legacy_tmp.write_text("sentinel", encoding="utf-8")
+
+    def fail_replace(_src, _dst):
+        raise OSError("simulated replace failure")
+
+    monkeypatch.setattr(pr.os, "replace", fail_replace)
+    with pytest.raises(OSError, match="simulated replace failure"):
+        pr.save_registry(out, pr.default_registry())
+
+    assert out.read_text(encoding="utf-8") == "original"
+    assert legacy_tmp.read_text(encoding="utf-8") == "sentinel"
+    assert not list(tmp_path.glob("providers.json.*.tmp"))
 
 
 def test_validate_decision_requires_logprobs():

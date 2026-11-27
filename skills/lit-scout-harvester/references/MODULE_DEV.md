@@ -6,7 +6,7 @@
 
 ## 1. 代码规范
 
-- 使用 Python 3.8+ 兼容语法；必要时使用 `from __future__ import annotations`。
+- 使用 Python 3.14+ 兼容语法；必要时使用 `from __future__ import annotations`。
 - 所有异步模块接口继承 `src.modules.base.ExtractionModule`。
 - 模块内部不得吞掉未处理异常；建议捕获后向 `ctx.add_flag(...)` 添加标记。
 - LLM 调用统一通过 `src.core.llm_client.LLMClient`，自动获得请求缓存与重试。

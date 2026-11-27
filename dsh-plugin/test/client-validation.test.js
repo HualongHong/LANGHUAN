@@ -92,7 +92,13 @@ test('合法 Base URL 草稿可保存并清空 staging', async () => {
 });
 
 test('畸形或非 HTTP Base URL 标红对应字段且保存不调用 Host', async () => {
-  for (const value of ['ftp://example.com/v1', 'not a url', 'https:///missing-host']) {
+  for (const value of [
+    'ftp://example.com/v1',
+    'not a url',
+    'https:///missing-host',
+    'https://user:secret@example.com/v1',
+    'https://token@example.com/v1',
+  ]) {
     const card = createCard();
     card.actions.edit('providers.deepseek.baseUrl', value);
     const snapshot = card.snapshot();
@@ -102,6 +108,15 @@ test('畸形或非 HTTP Base URL 标红对应字段且保存不调用 Host', asy
     assert.equal(card.mutateCalls.length, 0);
     assert.equal(card.snapshot().dirty, true);
   }
+});
+
+test('非法密钥环境变量名标红且阻止保存', async () => {
+  const card = createCard(provider({ apiKeyEnv: 'KEY\nINJECTED=1' }));
+  card.actions.edit('providers.deepseek.note', 'unrelated');
+  assert.equal(card.snapshot().invalid, true);
+  assert.equal(card.snapshot().providers.deepseek.fields.apiKeyEnv.invalid, true);
+  await card.actions.save();
+  assert.equal(card.mutateCalls.length, 0);
 });
 
 test('disabled 占位 URL 不阻断其他草稿', () => {

@@ -31,10 +31,10 @@ try {
   z = null; // link: 本地安装场景：宿主 schema 包不可解析，走 Standard Schema 回退
 }
 
-import { appendFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 
+import { createDiagnosticLogger } from './diagnostics.js';
 import { buildSchemasteryConfig, buildStandardSchemaConfig } from './schema.js';
 // 共享核心自 @langhuan/plugin-core 消费（plugin-core/lib 为唯一事实来源；
 // dsh-plugin 不再内嵌副本，见 BACKLOG「dsh-plugin 切 plugin-core」销项）。
@@ -68,17 +68,17 @@ export function apply(ctx, config) {
   // boot 自诊断：宿主日志通道在 Desktop 上不可见（crash dump 才有），
   // 关键节点直接落独立文件，排查"插件到底加载/同步没有"不再靠猜。
   const diagPath = join(homedir(), '.langhuan', 'dsh-plugin.log');
-  const diag = (line) => {
-    try {
-      mkdirSync(dirname(diagPath), { recursive: true });
-      appendFileSync(diagPath, `[${new Date().toISOString()}] ${line}\n`, 'utf8');
-    } catch {
-      // 诊断 best-effort：失败绝不影响主流程
-    }
-  };
+  const diag = createDiagnosticLogger(diagPath);
 
   const sync = (trigger) => {
-    const resolved = current();
+    let resolved;
+    try {
+      resolved = current();
+    } catch (error) {
+      ctx.logger.error('[langhuan] 配置读取失败 (%s): %s', trigger, error);
+      diag(`SYNC-FAIL trigger=${trigger} error=${error?.name ?? 'Error'} code=${error?.code ?? 'unknown'}`);
+      return;
+    }
     for (const error of validateConfig(resolved)) {
       ctx.logger.error('[langhuan] 配置校验 (%s): %s', trigger, error);
     }
@@ -91,7 +91,7 @@ export function apply(ctx, config) {
       });
     } catch (error) {
       ctx.logger.error('[langhuan] providers.json 落盘失败 (%s): %s', trigger, error);
-      diag(`SYNC-FAIL trigger=${trigger} error=${error}`);
+      diag(`SYNC-FAIL trigger=${trigger} error=${error?.name ?? 'Error'} code=${error?.code ?? 'unknown'}`);
       return;
     }
     service.path = result.path;
@@ -112,7 +112,7 @@ export function apply(ctx, config) {
     }
   };
 
-  diag(`BOOT apply start providers=${unwrapResolved(config).providers?.length ?? 0}`);
+  diag('BOOT apply start');
 
   // boot 同步不依赖任何服务——这是唯一必须成功的写路径。
   sync('boot');

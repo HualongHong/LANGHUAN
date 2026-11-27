@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
+import re
 import sys
 from pathlib import Path
 
@@ -37,6 +37,7 @@ DEFAULT_PROVIDERS = (DEFAULT_SKILLS / "langhuan-lit-scout-harvester"
 DEFAULT_ENV = DEFAULT_SKILLS / "langhuan.env"
 
 KEY_VALUE_SUFFIXES = ("_API_KEY", "_TOKEN", "_SECRET")
+ENV_VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def load_env_vars(path: Path) -> dict[str, str]:
@@ -58,7 +59,14 @@ def providers_env_names(providers_path: Path) -> list[tuple[str, str]]:
     data = json.loads(providers_path.read_text(encoding="utf-8"))
     result = []
     for p in data.get("providers", []):
-        env_name = (p.get("api_key_env") or "").strip()
+        if not isinstance(p, dict):
+            continue
+        raw_name = p.get("api_key_env")
+        if raw_name is not None and not isinstance(raw_name, str):
+            raise ValueError(f"provider {p.get('id', '?')!r} 的 api_key_env 必须是字符串")
+        env_name = (raw_name or "").strip()
+        if env_name and not ENV_VAR_NAME_RE.fullmatch(env_name):
+            raise ValueError(f"provider {p.get('id', '?')!r} 的 api_key_env 不是合法环境变量名")
         if env_name:
             result.append((p.get("id", "?"), env_name))
     return result
@@ -66,6 +74,9 @@ def providers_env_names(providers_path: Path) -> list[tuple[str, str]]:
 
 def append_empty_slots(env_path: Path, names: list[str]) -> list[str]:
     """在 langhuan.env 末尾补缺失的空槽位（VAR=，按现有段落风格带一条注释）。"""
+    invalid = [n for n in names if not ENV_VAR_NAME_RE.fullmatch(n)]
+    if invalid:
+        raise ValueError(f"非法环境变量名，拒绝写入: {invalid!r}")
     existing = set(load_env_vars(env_path))
     missing = [n for n in names if n not in existing]
     if not missing:
@@ -100,7 +111,11 @@ def main(argv: list[str]) -> int:
         print(f"[ERROR] 中央 langhuan.env 不存在：{args.env}")
         return 1
 
-    refs = providers_env_names(args.providers)
+    try:
+        refs = providers_env_names(args.providers)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"[ERROR] 无法读取 providers.json：{exc}")
+        return 1
     if not refs:
         print("[WARN] providers.json 没有任何 api_key_env 引用")
         problems += 1

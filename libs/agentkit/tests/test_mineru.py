@@ -10,12 +10,12 @@ from pathlib import Path
 
 import pytest
 
+import agentkit.mineru as mineru
 from agentkit.mineru import (
     FLASH_MAX_BYTES,
     MinerUAuthError,
     MinerUClient,
     MinerUError,
-    MinerURateLimited,
     MinerUTaskFailed,
     RawResponse,
     load_usage_today,
@@ -271,3 +271,25 @@ class TestLedgerAndMisc:
         with pytest.raises(MinerUError, match="unknown mode"):
             client.parse_url("https://cdn.example/demo.pdf", mode="bogus")
         assert fake.calls == []
+
+
+def test_result_zip_rejects_excessive_member_count(monkeypatch):
+    monkeypatch.setattr(mineru, "TOKEN_MAX_RESULT_FILES", 2)
+    with pytest.raises(MinerUError, match="too many files"):
+        mineru._doc_from_zip_bytes(_zip_bytes(), mode="token", task_id="b1")
+
+
+def test_result_zip_rejects_expansion_beyond_limit(monkeypatch):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("full.md", "x" * 10_000)
+    body = buffer.getvalue()
+    monkeypatch.setattr(mineru, "TOKEN_MAX_RESULT_BYTES", len(body))
+    with pytest.raises(MinerUError, match="expands beyond"):
+        mineru._doc_from_zip_bytes(body, mode="token", task_id="b1")
+
+
+def test_result_zip_rejects_oversized_member(monkeypatch):
+    monkeypatch.setattr(mineru, "TOKEN_MAX_RESULT_MEMBER_BYTES", 4)
+    with pytest.raises(MinerUError, match="member is too large"):
+        mineru._doc_from_zip_bytes(_zip_bytes(md="long markdown"), mode="token", task_id="b1")

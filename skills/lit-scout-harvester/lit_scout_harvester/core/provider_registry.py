@@ -22,6 +22,7 @@ import copy
 import json
 import os
 import re
+import tempfile
 import urllib.parse
 from dataclasses import dataclass, field, fields as dataclass_fields
 from pathlib import Path
@@ -324,9 +325,19 @@ def _entry_from_dict(data: Dict[str, Any]) -> ProviderEntry:
 
 def _atomic_write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def load_registry(path: _PATH_LIKE) -> ProviderRegistry:
@@ -369,6 +380,9 @@ def save_registry(path: _PATH_LIKE, registry: ProviderRegistry) -> None:
 # ---------------------------------------------------------------------------
 
 
+_ENV_VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
 def _is_http_endpoint(value: Any) -> bool:
     if not isinstance(value, str) or not value or any(ch.isspace() or ch in '<>"' for ch in value):
         return False
@@ -377,7 +391,12 @@ def _is_http_endpoint(value: Any) -> bool:
         hostname = parsed.hostname
     except ValueError:
         return False
-    return parsed.scheme.lower() in ("http", "https") and bool(hostname)
+    return (
+        parsed.scheme.lower() in ("http", "https")
+        and bool(hostname)
+        and not parsed.username
+        and not parsed.password
+    )
 
 
 def _is_port(value: Any, allow_zero: bool = False) -> bool:
@@ -406,11 +425,15 @@ def validate(registry: ProviderRegistry) -> List[str]:
             for field_name in ("remote_port", "local_port"):
                 if not _is_port(getattr(entry, field_name), allow_zero=True):
                     errors.append(f"INVALID_INPUT: '{entry.id}' 的 {field_name} 必须是 0 或 1-65535 的整数")
+        if entry.api_key_env and (
+            not isinstance(entry.api_key_env, str) or not _ENV_VAR_NAME_RE.fullmatch(entry.api_key_env)
+        ):
+            errors.append(f"INVALID_INPUT: '{entry.id}' 的 api_key_env 必须是合法的环境变量名")
         if entry.enabled:
             if not entry.base_url:
                 errors.append(f"'{entry.id}' 已启用但 base_url 为空")
             elif entry.type != "stdio" and not _is_http_endpoint(entry.base_url):
-                errors.append(f"INVALID_INPUT: '{entry.id}' 的 base_url 必须是合法的 http(s) URL")
+                errors.append(f"INVALID_INPUT: '{entry.id}' 的 base_url 必须是合法且不含账号密码的 http(s) URL")
             if not entry.api_key_env:
                 errors.append(f"'{entry.id}' 已启用但 api_key_env 为空")
             if entry.type == TYPE_SSH_TUNNEL:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 
 import pytest
@@ -55,10 +57,11 @@ def test_build_ssh_command_with_key():
         "ssh", "-N",
         "-o", "BatchMode=yes",
         "-o", "ExitOnForwardFailure=yes",
-        "-L", "127.0.0.1:8377:10.0.0.8:8080",
-        "deploy@bastion.example.com",
         "-p", "2222",
         "-i", "/home/deploy/.ssh/id_ed25519",
+        "-L", "127.0.0.1:8377:10.0.0.8:8080",
+        "--",
+        "deploy@bastion.example.com",
     ]
 
 
@@ -129,7 +132,8 @@ def test_start_spawns_ssh_and_writes_pid(tmp_path, monkeypatch):
     assert recorded["kwargs"]["stdin"] is not None
     assert recorded["kwargs"]["stderr"] is mt.subprocess.STDOUT
     # pid 文件与日志文件就位
-    assert (tunnels / "ssh_selfhost.pid").read_text(encoding="utf-8").strip() == "4321"
+    pid_record = json.loads((tunnels / "ssh_selfhost.pid").read_text(encoding="utf-8"))
+    assert pid_record == {"pid": 4321, "command": mt.build_ssh_command(_entry())}
     assert (tunnels / "ssh_selfhost.log").exists()
 
 
@@ -138,6 +142,7 @@ def test_start_is_idempotent_when_running(tmp_path, monkeypatch):
     tunnels.mkdir()
     (tunnels / "ssh_selfhost.pid").write_text("4321\n", encoding="utf-8")
     monkeypatch.setattr(mt, "_pid_alive", lambda pid: True)
+    monkeypatch.setattr(mt, "_pid_matches_command", lambda pid, command: True)
     called = []
     monkeypatch.setattr(mt.subprocess, "Popen", lambda *a, **k: called.append((a, k)))
     results = mt.start_tunnels(_registry(_entry()), tunnels)
@@ -184,6 +189,7 @@ def test_stop_terminates_running_tunnel(tmp_path, monkeypatch):
         return len(alive_calls) <= 2  # 存活判定 True×2，之后进程已回收
 
     monkeypatch.setattr(mt, "_pid_alive", fake_alive)
+    monkeypatch.setattr(mt, "_pid_matches_command", lambda pid, command: True)
     terminated = []
     monkeypatch.setattr(mt, "_terminate", lambda pid: terminated.append(pid))
     monkeypatch.setattr(mt.time, "sleep", lambda _s: None)
@@ -255,6 +261,7 @@ def test_cli_start_and_stop_smoke(tmp_path, capsys, monkeypatch):
         return len(alive_calls) <= 2
 
     monkeypatch.setattr(mt, "_pid_alive", fake_alive)
+    monkeypatch.setattr(mt, "_pid_matches_command", lambda pid, command: True)
     monkeypatch.setattr(mt, "_terminate", lambda pid: None)
     rc = mt.main(["stop", "--config", str(path), "--workdir", str(tmp_path)])
     assert rc == 0
@@ -273,3 +280,153 @@ def test_pid_file_path_layout(tmp_path):
     assert tunnels == Path("/tmp/wd") / "tunnels"
     assert mt.pid_path(tunnels, "ssh_selfhost") == tunnels / "ssh_selfhost.pid"
     assert mt.log_path(tunnels, "ssh_selfhost") == tunnels / "ssh_selfhost.log"
+
+
+@pytest.mark.parametrize("entry_id", ["../escape", "a/b", "a\\b", "-bad", ".bad", "", "a" * 65])
+def test_pid_and_log_paths_reject_unsafe_provider_ids(tmp_path, entry_id):
+    with pytest.raises(ValueError, match="命名约束"):
+        mt.pid_path(tmp_path, entry_id)
+    with pytest.raises(ValueError, match="命名约束"):
+        mt.log_path(tmp_path, entry_id)
+    assert not (tmp_path / "escape.pid").exists()
+
+
+def test_ipv6_remote_is_bracketed_and_options_precede_end_marker():
+    entry = _entry(remote_host="2001:db8::1")
+    command = mt.build_ssh_command(entry)
+    forwarding = command[command.index("-L") + 1]
+    assert forwarding == "127.0.0.1:8377:[2001:db8::1]:8080"
+    assert command[-2] == "--"
+    assert command.index("-p") < command.index("-L")
+    assert command.index("-i") < command.index("-L")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("ssh_host", "-oProxyCommand=bad"),
+        ("ssh_user", "deploy\nInjected"),
+        ("remote_host", "host with space"),
+        ("remote_host", "2001:db8::1]"),
+        ("local_port", -1),
+        ("remote_port", True),
+        ("ssh_port", 65536),
+    ],
+)
+def test_invalid_ssh_fields_are_rejected_before_spawn(field, value):
+    entry = _entry(**{field: value})
+    assert mt.validate_tunnel_fields(entry)
+
+
+def test_stop_refuses_live_unrelated_pid(tmp_path, monkeypatch):
+    tunnels = tmp_path / "tunnels"
+    tunnels.mkdir()
+    (tunnels / "ssh_selfhost.pid").write_text("4321\n", encoding="utf-8")
+    monkeypatch.setattr(mt, "_pid_alive", lambda pid: True)
+    monkeypatch.setattr(mt, "_pid_matches_command", lambda pid, command: False)
+    terminated = []
+    monkeypatch.setattr(mt, "_terminate", lambda pid: terminated.append(pid))
+
+    results = mt.stop_tunnels(_registry(_entry()), tunnels)
+
+    assert results[0]["action"] == "failed"
+    assert "拒绝终止" in results[0]["detail"]
+    assert terminated == []
+    assert (tunnels / "ssh_selfhost.pid").exists()
+
+
+def test_start_refuses_live_unverified_pid_without_spawn(tmp_path, monkeypatch):
+    tunnels = tmp_path / "tunnels"
+    tunnels.mkdir()
+    (tunnels / "ssh_selfhost.pid").write_text("4321\n", encoding="utf-8")
+    monkeypatch.setattr(mt, "_pid_alive", lambda pid: True)
+    monkeypatch.setattr(mt, "_pid_matches_command", lambda pid, command: False)
+    called = []
+    monkeypatch.setattr(mt.subprocess, "Popen", lambda *args, **kwargs: called.append(args))
+
+    results = mt.start_tunnels(_registry(_entry()), tunnels)
+
+    assert results[0]["action"] == "failed"
+    assert "无法验证" in results[0]["detail"]
+    assert called == []
+
+
+def test_recorded_command_mismatch_blocks_stop_before_process_lookup(tmp_path, monkeypatch):
+    tunnels = tmp_path / "tunnels"
+    tunnels.mkdir()
+    record = {"pid": 4321, "command": mt.build_ssh_command(_entry(remote_port=9999))}
+    (tunnels / "ssh_selfhost.pid").write_text(json.dumps(record), encoding="utf-8")
+    monkeypatch.setattr(mt, "_pid_alive", lambda pid: True)
+    called = []
+    monkeypatch.setattr(mt, "_process_command_line", lambda pid: called.append(pid))
+
+    results = mt.stop_tunnels(_registry(_entry()), tunnels)
+
+    assert results[0]["action"] == "failed"
+    assert "配置不一致" in results[0]["detail"]
+    assert called == []
+
+
+def test_pid_command_match_requires_ssh_and_exact_arguments(monkeypatch):
+    command = mt.build_ssh_command(_entry())
+    expected_tail = " ".join(command[1:])
+    monkeypatch.setattr(mt, "_process_command_line", lambda pid: f"/usr/bin/ssh {expected_tail}")
+    assert mt._pid_matches_command(4321, command)
+    monkeypatch.setattr(mt, "_process_command_line", lambda pid: f"/usr/bin/not-ssh {expected_tail}")
+    assert not mt._pid_matches_command(4321, command)
+    monkeypatch.setattr(mt, "_process_command_line", lambda pid: f"/usr/bin/ssh {expected_tail} extra")
+    assert not mt._pid_matches_command(4321, command)
+
+
+def test_spawn_os_error_is_reported_without_crashing(tmp_path, monkeypatch):
+    def fail_spawn(*args, **kwargs):
+        raise OSError("ssh unavailable")
+    monkeypatch.setattr(mt.subprocess, "Popen", fail_spawn)
+
+    results = mt.start_tunnels(_registry(_entry()), tmp_path / "tunnels")
+
+    assert results[0]["action"] == "failed"
+    assert "ssh unavailable" in results[0]["detail"]
+
+
+def test_spawn_tightens_tunnel_directory_and_log_permissions(tmp_path, monkeypatch):
+    monkeypatch.setattr(mt.subprocess, "Popen", lambda *args, **kwargs: _FakeProc())
+    tunnels = tmp_path / "tunnels"
+    mt._spawn(_entry(), tunnels)
+    if os.name != "nt":
+        assert (tunnels.stat().st_mode & 0o777) == 0o700
+        assert ((tunnels / "ssh_selfhost.log").stat().st_mode & 0o777) == 0o600
+        assert ((tunnels / "ssh_selfhost.pid").stat().st_mode & 0o777) == 0o600
+
+
+def test_windows_pid_match_uses_exact_executable_basename(monkeypatch):
+    command = mt.build_ssh_command(_entry())
+    expected_tail = " ".join(command[1:])
+    monkeypatch.setattr(mt.os, "name", "nt")
+    monkeypatch.setattr(
+        mt, "_process_command_line",
+        lambda pid: f"C:\\OpenSSH\\ssh.exe {expected_tail}",
+    )
+    assert mt._pid_matches_command(4321, command)
+    monkeypatch.setattr(
+        mt, "_process_command_line",
+        lambda pid: f"C:\\OpenSSH\\not-ssh.exe {expected_tail}",
+    )
+    assert not mt._pid_matches_command(4321, command)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows symlink creation may require elevated privileges")
+def test_spawn_rejects_symlinked_log(tmp_path, monkeypatch):
+    tunnels = tmp_path / "tunnels"
+    tunnels.mkdir()
+    outside = tmp_path / "outside.log"
+    outside.write_text("keep", encoding="utf-8")
+    (tunnels / "ssh_selfhost.log").symlink_to(outside)
+    called = []
+    monkeypatch.setattr(mt.subprocess, "Popen", lambda *args, **kwargs: called.append(args))
+
+    with pytest.raises(OSError):
+        mt._spawn(_entry(), tunnels)
+
+    assert outside.read_text(encoding="utf-8") == "keep"
+    assert called == []

@@ -26,6 +26,9 @@
   ],
   "license": "MIT",
   "author": "LangHuan Suite",
+  "scripts": {
+    "test": "node --test"
+  },
   "keywords": [
     "langhuan",
     "plugin-core",

@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 from pathlib import Path
 from typing import Any, Dict, List
 
 import pytest
-import yaml
 
 from scripts.loop_engineering.collect_feedback import collect_feedback
-from scripts.loop_engineering.common import load_feedback_digest, load_men_issues, save_men_issues
+from scripts.loop_engineering.common import load_men_issues, save_men_issues
 from scripts.loop_engineering.evaluate_update import evaluate_update
-from scripts.loop_engineering.execute_update import execute_plans
+from scripts.loop_engineering.execute_update import (
+    _run_validation_command,
+    _schema_tuning_execute,
+    execute_plans,
+)
 from scripts.loop_engineering.issue_manager import (
     confirm_issue,
     delete_issue,
@@ -24,7 +28,6 @@ from scripts.loop_engineering.plan_update import generate_plans
 from scripts.loop_engineering.review_update_plan import (
     list_pending_plans,
     review_plan,
-    show_plan,
 )
 
 
@@ -415,3 +418,96 @@ def test_evaluate_update_reports_improvement(tmp_loop):
     report_path = evaluate_update(before_path, after_path, "PLAN_002", tmp_loop["feedback"].parent)
     text = report_path.read_text(encoding="utf-8")
     assert "符合预期" in text
+
+
+def _direct_plan(tmp_path: Path, schema: Path, plan_id="PLAN_001"):
+    executed = tmp_path / "work" / "update_plan" / "executed"
+    executed.mkdir(parents=True)
+    plan = tmp_path / "plan.md"
+    plan.write_text("## 建议方案\nAdd precise guidance.\n", encoding="utf-8")
+    front = {
+        "schema_path": str(schema),
+        "affected_field": "indicator",
+        "plan_id": plan_id,
+    }
+    return plan, front, executed
+
+
+def test_schema_path_outside_plan_work_root_is_rejected(tmp_path):
+    schema = tmp_path / "outside.json"
+    original = '{"prompt_hints": []}'
+    schema.write_text(original, encoding="utf-8")
+    plan, front, executed = _direct_plan(tmp_path, schema)
+
+    assert not _schema_tuning_execute(plan, front, executed, lambda _path: True)
+    assert schema.read_text(encoding="utf-8") == original
+
+
+def test_plan_id_traversal_is_rejected_before_schema_write(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    schema = work / "schema.json"
+    original = '{"prompt_hints": []}'
+    schema.write_text(original, encoding="utf-8")
+    plan, front, executed = _direct_plan(tmp_path, schema, plan_id="../escape")
+
+    assert not _schema_tuning_execute(plan, front, executed, lambda _path: True)
+    assert schema.read_text(encoding="utf-8") == original
+    assert not (tmp_path / "escape").exists()
+
+
+def test_validation_exception_restores_original_crlf_bytes(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    schema = work / "schema.json"
+    original = b'{\r\n  "prompt_hints": []\r\n}\r\n'
+    schema.write_bytes(original)
+    plan, front, executed = _direct_plan(tmp_path, schema)
+
+    def raise_validation(_path):
+        raise RuntimeError("validator failed")
+
+    assert not _schema_tuning_execute(plan, front, executed, raise_validation)
+    assert schema.read_bytes() == original
+    assert (executed / "PLAN_001" / "schema.json.bak").read_bytes() == original
+    assert not list(work.rglob("*.tmp"))
+
+
+def test_validation_command_default_argv_does_not_execute_shell_injection(tmp_path):
+    schema = tmp_path / "schema.json"
+    schema.write_text("{}", encoding="utf-8")
+    marker = tmp_path / "injected"
+    command = f"{sys.executable}; touch {marker}"
+
+    assert not _run_validation_command(command, schema, timeout=5, use_shell=False)
+    assert not marker.exists()
+
+
+def test_validation_command_schema_placeholder_and_explicit_shell(tmp_path):
+    schema = tmp_path / "schema.json"
+    schema.write_text("{}", encoding="utf-8")
+    code = "import pathlib,sys;sys.exit(0 if pathlib.Path(sys.argv[1]).is_file() else 1)"
+    command = f'"{sys.executable}" -c "{code}" {{schema}}'
+
+    assert _run_validation_command(command, schema, timeout=5, use_shell=False)
+    shell_command = f'"{sys.executable}" -c "raise SystemExit(0)"'
+    assert _run_validation_command(shell_command, schema, timeout=5, use_shell=True)
+
+
+def test_validation_command_timeout_terminates_process(tmp_path, capsys):
+    schema = tmp_path / "schema.json"
+    schema.write_text("{}", encoding="utf-8")
+    command = f'"{sys.executable}" -c "import time;time.sleep(30)"'
+
+    assert not _run_validation_command(command, schema, timeout=0.1, use_shell=False)
+    assert "timed out" in capsys.readouterr().out
+
+
+def test_validation_command_output_is_bounded(tmp_path, capsys):
+    schema = tmp_path / "schema.json"
+    schema.write_text("{}", encoding="utf-8")
+    code = "print('x'*10000);raise SystemExit(1)"
+    command = f'"{sys.executable}" -c "{code}"'
+
+    assert not _run_validation_command(command, schema, timeout=5, use_shell=False)
+    assert len(capsys.readouterr().out) < 8000

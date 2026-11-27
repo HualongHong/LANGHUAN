@@ -6,7 +6,7 @@ PyMuPDF>=1.24
 
 # 节点 5：图像处理
 Pillow>=10.0
-opencv-python>=4.8
+opencv-python-headless>=4.8  # 服务器/CI 无 libGL 环境可用；桌面 GUI 非本技能依赖
 rembg>=2.0           # 白底手绘图/实验室照去背景；安装失败时以 OpenCV 兜底
 onnxruntime>=1.17    # rembg 的 CPU 推理后端（rembg[cpu] 等价）
 

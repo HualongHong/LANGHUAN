@@ -21,7 +21,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -85,6 +84,9 @@ def select_providers(data: dict) -> tuple[list[dict], list[str]]:
         if not str(p.get("api_key_env", "")).strip():
             skips.append(f"跳过 {pid}: api_key_env 为空（无法声明凭证来源）")
             continue
+        models = p.get("models", [])
+        if not isinstance(models, list) or not all(isinstance(model, str) for model in models):
+            raise ValueError(f"provider {pid!r} 的 models 必须是字符串数组")
         selected.append(p)
     return selected, skips
 
@@ -96,24 +98,36 @@ def build_block(selected: list[dict]) -> str:
         "# 本块由 langhuan-provider-card 插件（scripts/sync_kimi_providers.py）管理，",
         "# 请勿手工编辑；请改 providers.json 后重跑 set-provider 同步。",
     ]
+    seen_providers: set[str] = set()
+    seen_models: set[str] = set()
     for p in selected:
         pid = str(p["id"])
+        provider_id = f"langhuan-{pid}"
+        if provider_id in seen_providers:
+            raise ValueError(f"Kimi provider id 重复: {provider_id!r}")
+        seen_providers.add(provider_id)
         lines.append("")
         operator = str(p.get("operator", "")).strip()
         header = f"{operator}（{pid}）" if operator else pid
-        lines.append(f"# {header}")
+        lines.append(f"# {sanitize_comment(header)}")
         note = sanitize_comment(p.get("note", ""))
         if note:
             lines.append(f"# 备注: {note}")
-        lines.append(f'[providers."langhuan-{pid}"]')
+        lines.append(f"[providers.{toml_basic_string(provider_id)}]")
         lines.append('type = "openai"')
         lines.append(f"base_url = {toml_basic_string(p['base_url'])}")
         lines.append(f"api_key_env = {toml_basic_string(p['api_key_env'])}")
         for m in p.get("models", []):
-            m = str(m)
+            m = str(m).strip()
+            if not m:
+                continue
+            model_id = f"{provider_id}--{m}"
+            if model_id in seen_models:
+                raise ValueError(f"Kimi model id 重复: {model_id!r}")
+            seen_models.add(model_id)
             lines.append("")
-            lines.append(f'[models."langhuan-{pid}--{m}"]')
-            lines.append(f'provider = "langhuan-{pid}"')
+            lines.append(f"[models.{toml_basic_string(model_id)}]")
+            lines.append(f"provider = {toml_basic_string(provider_id)}")
             lines.append(f"model = {toml_basic_string(m)}")
     lines.append(END_MARKER)
     return "\n".join(lines) + "\n"
@@ -146,6 +160,22 @@ def replace_block(text: str, block: str) -> tuple[str, bool]:
         cur = "\n".join(new_lines)
         return cur.rstrip("\n") + "\n", True
     return "\n".join(new_lines).rstrip("\n") + "\n", True
+
+
+def atomic_write(path: Path, text: str) -> None:
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as output:
+            output.write(text)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def main() -> int:
@@ -182,9 +212,13 @@ def main() -> int:
     for s in skips:
         log(f"提示: {s}")
 
-    block = build_block(selected)
-    existed = target.exists()
-    old_text = target.read_text(encoding="utf-8") if existed else ""
+    try:
+        block = build_block(selected)
+        existed = target.exists()
+        old_text = target.read_text(encoding="utf-8") if existed else ""
+    except (OSError, ValueError) as exc:
+        log(f"错误: 生成配置失败: {exc}")
+        return 1
 
     try:
         new_text, had_block = replace_block(old_text, block)
@@ -206,17 +240,18 @@ def main() -> int:
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         if existed:
-            shutil.copy2(target, target.with_name(target.name + ".bak"))
-        fd, tmp = tempfile.mkstemp(dir=str(target.parent), prefix=".config-", suffix=".toml")
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            f.write(new_text)
-        os.replace(tmp, target)
+            backup = target.with_name(target.name + ".bak")
+            atomic_write(backup, old_text)
+            backup.chmod(0o600)
+        atomic_write(target, new_text)
+        target.chmod(0o600)
     except Exception as exc:
         log(f"错误: 写入 {target} 失败: {exc}")
         return 1
 
+    backup_note = f"备份 {target.name}.bak" if existed else "无既有配置，未创建备份"
     print(f"已同步 {len(selected)} 家运营商 → {target}"
-          f"（备份 {target.name}.bak，{'替换标记块' if had_block else '新增标记块'}）")
+          f"（{backup_note}，{'替换标记块' if had_block else '新增标记块'}）")
     return 0
 
 
