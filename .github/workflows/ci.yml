@@ -58,7 +58,12 @@ jobs:
         if: steps.lsh-tests.outcome == 'failure'
         run: python scripts/report_junit_failure.py ${{ runner.temp }}/lsh-junit.xml
       - name: Test repository scripts and manifest integrations
-        run: python -B -m pytest scripts/tests workbuddy-plugin/tests kimi-plugin/tests -q
+        id: scripts-tests
+        continue-on-error: true
+        run: python -B -m pytest scripts/tests workbuddy-plugin/tests kimi-plugin/tests -q --junitxml=${{ runner.temp }}/scripts-junit.xml
+      - name: Report repository script test failures
+        if: steps.scripts-tests.outcome == 'failure'
+        run: python scripts/report_junit_failure.py ${{ runner.temp }}/scripts-junit.xml
       - name: Install locked Node dependencies without lifecycle scripts
         run: |
           npm ci --ignore-scripts --legacy-peer-deps --no-audit --no-fund --prefix dsh-plugin
