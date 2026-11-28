@@ -60,6 +60,14 @@ def _ignore(_src: Path, names: list[str]) -> set[str]:
             if n in IGNORE_NAMES or any(n.endswith(s) for s in IGNORE_SUFFIXES)}
 
 
+def _configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def suite_meta() -> dict:
     """从 suite.yaml 顶层 suite: 块取 name/version/license/author。"""
     meta: dict = {}
@@ -261,6 +269,7 @@ def build_trae(out_root: Path, specs, meta: dict) -> Path:
 
 
 def main() -> None:
+    _configure_stdio()
     ap = argparse.ArgumentParser(description="构建 WorkBuddy/Trae 宿主插件包")
     ap.add_argument("--host", choices=("workbuddy", "trae", "all"), default="all")
     ap.add_argument("--output-dir", type=Path, default=SUITE_ROOT / "dist",

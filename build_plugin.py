@@ -39,6 +39,14 @@ from agentkit.packaging import freeze_directory, verify_directory  # noqa: E402
 
 SUBCOMMANDS = ("build", "freeze", "verify")
 
+
+def _configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
 # 各成员技能的 zip 内容策略（目录/文件白名单 + 额外排除）。
 SKILL_LAYOUTS = {
     "lit-scout-harvester": {
@@ -252,6 +260,7 @@ def cmd_verify(args: argparse.Namespace, suite: dict) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _configure_stdio()
     parser = argparse.ArgumentParser(
         prog="build_plugin.py",
         description="LangHuan 套件构建：build（打 zip）/ freeze（冻结）/ verify（核验）",
