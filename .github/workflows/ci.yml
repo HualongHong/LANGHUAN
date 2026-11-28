@@ -77,9 +77,18 @@ jobs:
         working-directory: dsh-plugin
         run: npm pack --dry-run
       - name: Build all skill and host packages
+        id: build-packages
+        continue-on-error: true
+        shell: bash
         run: |
-          python build_plugin.py build
-          python scripts/build_host_plugin.py
+          set -euo pipefail
+          {
+            python build_plugin.py build
+            python scripts/build_host_plugin.py
+          } 2>&1 | tee "${RUNNER_TEMP}/build-packages.log"
+      - name: Report package build failure
+        if: steps.build-packages.outcome == 'failure'
+        run: python scripts/report_log_tail.py ${{ runner.temp }}/build-packages.log
       - name: Scan distribution packages for secrets
         run: python scripts/check_dist_secrets.py dist
       - name: Smoke test cross-platform installer
