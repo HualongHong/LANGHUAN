@@ -25,7 +25,8 @@ class RecordingStream:
 def test_build_entrypoints_reconfigure_console_to_utf8(monkeypatch):
     build_plugin = load_module("langhuan_build_plugin", ROOT / "build_plugin.py")
     build_host = load_module("langhuan_build_host", ROOT / "scripts/build_host_plugin.py")
-    for module in (build_plugin, build_host):
+    check_secrets = load_module("langhuan_check_secrets", ROOT / "scripts/check_dist_secrets.py")
+    for module in (build_plugin, build_host, check_secrets):
         stdout, stderr = RecordingStream(), RecordingStream()
         monkeypatch.setattr(sys, "stdout", stdout)
         monkeypatch.setattr(sys, "stderr", stderr)

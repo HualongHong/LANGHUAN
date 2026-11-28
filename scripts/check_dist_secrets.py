@@ -57,7 +57,16 @@ def base_is_env_example(name: str) -> bool:
     return name.rsplit("/", 1)[-1] == ".env.example"
 
 
+def _configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main(argv: list[str]) -> int:
+    _configure_stdio()
     dist_dir = argv[1] if len(argv) > 1 else "dist"
     zips = sorted(glob.glob(f"{dist_dir}/*.zip"))
     if not zips:
