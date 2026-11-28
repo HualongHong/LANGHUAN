@@ -47,6 +47,7 @@ def test_ci_referenced_local_paths_exist():
     paths = set(re.findall(r"(?:working-directory: )([^\n]+)", text))
     for relative in (
         "libs",
+        "dsh-plugin",
         "skills/lit-scout-harvester",
         "skills/archive-plate-assembler",
         "dsh-plugin/package-lock.json",

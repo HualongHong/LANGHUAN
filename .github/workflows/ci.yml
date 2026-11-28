@@ -50,8 +50,13 @@ jobs:
         working-directory: libs
         run: python -B -m pytest agentkit/tests -q
       - name: Test Lit Scout Harvester
+        id: lsh-tests
         working-directory: skills/lit-scout-harvester
-        run: python -B -m pytest tests -q
+        continue-on-error: true
+        run: python -B -m pytest tests -q --junitxml=${{ runner.temp }}/lsh-junit.xml
+      - name: Report Lit Scout Harvester test failures
+        if: steps.lsh-tests.outcome == 'failure'
+        run: python scripts/report_junit_failure.py ${{ runner.temp }}/lsh-junit.xml
       - name: Test repository scripts and manifest integrations
         run: python -B -m pytest scripts/tests workbuddy-plugin/tests kimi-plugin/tests -q
       - name: Install locked Node dependencies without lifecycle scripts
@@ -64,7 +69,8 @@ jobs:
           npm test --prefix dsh-plugin
           npm test --prefix trae-plugin
       - name: Check DSH publish contents
-        run: npm pack --dry-run --prefix dsh-plugin
+        working-directory: dsh-plugin
+        run: npm pack --dry-run
       - name: Build all skill and host packages
         run: |
           python build_plugin.py build
