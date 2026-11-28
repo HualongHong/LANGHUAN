@@ -45,7 +45,6 @@ def make_suite(dist: Path) -> None:
         "../escape.txt",
         "/absolute.txt",
         "C:/drive.txt",
-        "dir\\backslash.txt",
         "dir/CON.txt",
         "dir/trailing.",
         "dir/./dot.txt",
@@ -57,6 +56,16 @@ def test_archive_rejects_unsafe_or_nonportable_paths(tmp_path, name):
     with pytest.raises(installer.InstallError):
         installer.validate_archive(archive)
     assert not (tmp_path / "escape.txt").exists()
+
+
+def test_archive_rejects_backslash_paths_from_central_directory(tmp_path):
+    archive = make_skill_zip(tmp_path / "backslash.zip", {"dir/backslash.txt": "bad"})
+    data = archive.read_bytes()
+    patched = data.replace(b"dir/backslash.txt", b"dir\\backslash.txt")
+    assert patched != data
+    archive.write_bytes(patched)
+    with pytest.raises(installer.InstallError, match="非法路径"):
+        installer.validate_archive(archive)
 
 
 def test_archive_rejects_symlink(tmp_path):
