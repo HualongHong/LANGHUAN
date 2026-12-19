@@ -122,4 +122,4 @@ APA_JOB_DIR=<job_dir> streamlit run archive_plate_assembler/review_ui/app.py
   矩形的 label 使用 APA entry_id；字段仍在 review_ui 复核。完整流程见
   `data/golden_set/LABELU_WORKFLOW.md`（不引入 LabelU 代码依赖）。
 - **黄金集评估**：`python -m archive_plate_assembler.evaluation.golden --gold corrected_species.json --predicted species.json --output evaluation.json` 输出字段级 PRF、Schema 合规率与未匹配清单，口径见 `data/golden_set/README.md`。
-- 设计文档见 `dev-docs/archive/archive-plate-assembler/`（本地归档，不入库）（设定书/规划书/移交备忘录）。
+- 设计档案（设定书/规划书/移交备忘录）属开发过程记录，仅在源码开发环境本地留存，不随技能包分发。

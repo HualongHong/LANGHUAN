@@ -15,17 +15,35 @@
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_sys.dont_write_bytecode = True
+
+
+def _bootstrap_agentkit() -> None:
+    here = _Path(__file__).resolve()
+    for cand in (here.parents[3] / "libs", here.parents[1]):
+        if (cand / "agentkit").is_dir() and str(cand) not in _sys.path:
+            _sys.path.insert(0, str(cand))
+
+
+_bootstrap_agentkit()
+
 import argparse
 import json
 import re
 import sys
-import urllib.request
 from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from agentkit.receipt import write_json_atomic
+from agentkit.source_http import SourceError, get_json
+
 API = "https://pub.orcid.org/v3.0"
 UA = "langhuan-pcs/0.1 (ORCID public API aggregation; polite pool)"
+_ORCID_TRANSPORT = None  # 测试可注入 transport(url, headers, timeout) -> RawResponse
 
 _STOP = {
     "the", "of", "and", "in", "a", "to", "from", "across", "by", "with",
@@ -34,17 +52,29 @@ _STOP = {
 }
 
 
-def _get(path: str, timeout: int) -> Dict[str, Any]:
-    req = urllib.request.Request(
+def _get(path: str, timeout: int, transport=None, sleeper=None) -> Dict[str, Any]:
+    """Fetch ORCID JSON via budgeted shared HTTP layer (no unhandled tracebacks)."""
+    t = transport if transport is not None else _ORCID_TRANSPORT
+    kwargs: Dict[str, Any] = {"transport": t} if t is not None else {}
+    if sleeper is not None:
+        kwargs["sleeper"] = sleeper
+    res = get_json(
         f"{API}{path}",
+        source="orcid",
         headers={"Accept": "application/json", "User-Agent": UA},
+        timeout=timeout,
+        max_wait_seconds=min(float(timeout), 15.0),
+        max_retries=2,
+        **kwargs,
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    if isinstance(res.data, dict):
+        return res.data
+    raise SourceError("orcid", "ORCID 返回非 JSON 对象响应")
 
 
-def member_profile(iid: str, timeout: int) -> Dict[str, Any]:
-    rec = _get(f"/{iid}/record", timeout)
+def member_profile(iid: str, timeout: int, getter=None) -> Dict[str, Any]:
+    call = getter or (lambda path, t: _get(path, t))
+    rec = call(f"/{iid}/record", timeout)
     name = rec.get("name") or {}
     given = ((name.get("given-names") or {}).get("value")) or ""
     family = ((name.get("family-name") or {}).get("value")) or ""
@@ -59,8 +89,9 @@ def member_profile(iid: str, timeout: int) -> Dict[str, Any]:
             "affiliations": affiliations}
 
 
-def member_works(iid: str, timeout: int) -> List[Dict[str, Any]]:
-    data = _get(f"/{iid}/works", timeout)
+def member_works(iid: str, timeout: int, getter=None) -> List[Dict[str, Any]]:
+    call = getter or (lambda path, t: _get(path, t))
+    data = call(f"/{iid}/works", timeout)
     items: List[Dict[str, Any]] = []
     for group in data.get("group") or []:
         ext = {e.get("external-id-type"): (e.get("external-id-value") or "").lower()
@@ -119,30 +150,88 @@ def aggregate(members: List[Dict[str, Any]], items: List[Dict[str, Any]]) -> Dic
     }
 
 
+def run(args: argparse.Namespace, transport=None, sleeper=None) -> Dict[str, Any]:
+    members: List[Dict[str, Any]] = []
+    items: List[Dict[str, Any]] = []
+    failed_members: List[Dict[str, Any]] = []
+
+    def getter(path: str, t: int):
+        return _get(path, t, transport=transport, sleeper=sleeper)
+
+    use_injected = transport is not None or sleeper is not None
+    for iid in args.iid:
+        sys.stderr.write(f"[fetch] {iid} ...\n")
+        try:
+            if use_injected:
+                m = member_profile(iid, args.timeout, getter=getter)
+                w = member_works(iid, args.timeout, getter=getter)
+            else:
+                m = member_profile(iid, args.timeout)
+                w = member_works(iid, args.timeout)
+            members.append(m)
+            items.extend(w)
+        except SourceError as exc:
+            failed_members.append({"iid": iid, "error": exc.to_dict()})
+        except Exception as exc:
+            failed_members.append({"iid": iid, "error": {"source": "orcid", "reason": f"{type(exc).__name__}: {exc}"}})
+
+    result = aggregate(members, items)
+    t = result["team"]
+    if not failed_members:
+        status = "已运行成功"
+        ok = True
+        exit_code = 0
+    elif members:
+        status = "部分成功"
+        ok = True
+        exit_code = 0
+    else:
+        status = "失败"
+        ok = False
+        exit_code = 1
+
+    notes = f"{t['member_count']} 成员成功，{len(failed_members)} 成员失败"
+    for fm in failed_members[:3]:
+        notes += f"；{fm['iid']}: {fm['error'].get('reason', '')}"
+    result["ok"] = ok
+    result["status"] = "success" if ok and not failed_members else ("partial" if ok else "failed")
+    result["failed_members"] = failed_members
+    result["source_reports"] = [{
+        "source": "ORCID",
+        "category": "其他",
+        "status": status,
+        "record_count": t["works_unique_doi"],
+        "evidence": "",
+        "note": notes[:500] + "（ORCID 为作者标识库，文献覆盖计数另看文献库）",
+        "sd_id": "",
+    }]
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    write_json_atomic(args.out, result)
+    sys.stderr.write(
+        f"[done] {t['member_count']} 成员 | 原始 {t['works_total_records']} 条 | "
+        f"去重 {t['works_unique_doi']} DOI | 失败 {len(failed_members)} | 输出 {args.out}\n"
+    )
+    return {
+        "ok": ok, "status": result["status"], "partial": bool(failed_members and members),
+        "out": str(args.out), "unique_dois": t["works_unique_doi"],
+        "failed_members": len(failed_members), "exit_code": exit_code,
+    }
+
+
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="聚合团队 ORCID 成果为结构化 JSON")
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+    parser = argparse.ArgumentParser(description="聚合团队 ORCID 成果为结构化 JSON（单成员失败隔离与源状态报告）")
     parser.add_argument("--iid", nargs="+", required=True, help="团队成员 ORCID iD（一个或多个）")
     parser.add_argument("--out", required=True, type=Path, help="输出 JSON 路径")
     parser.add_argument("--timeout", type=int, default=30)
     args = parser.parse_args(argv)
-
-    members, items = [], []
-    for iid in args.iid:
-        sys.stderr.write(f"[fetch] {iid} ...\n")
-        members.append(member_profile(iid, args.timeout))
-        items.extend(member_works(iid, args.timeout))
-
-    result = aggregate(members, items)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-    t = result["team"]
-    sys.stderr.write(
-        f"[done] {t['member_count']} 成员 | 原始 {t['works_total_records']} 条 | "
-        f"去重 {t['works_unique_doi']} DOI | 输出 {args.out}\n"
-    )
-    print(json.dumps({"ok": True, "out": str(args.out),
-                      "unique_dois": t["works_unique_doi"]}, ensure_ascii=False))
-    return 0
+    summary = run(args)
+    print(json.dumps(summary, ensure_ascii=False))
+    return int(summary["exit_code"])
 
 
 if __name__ == "__main__":

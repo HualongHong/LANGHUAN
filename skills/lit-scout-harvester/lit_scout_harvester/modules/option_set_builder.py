@@ -11,7 +11,7 @@ of the corpus).
 The artifact is the discrete contract between stage A and stage B
 (``decision_select``): once frozen, stage B only chooses within it.
 
-Empirical rules baked in (see feedback/LangHuan_Capsule反馈 C0/C7):
+Empirical rules baked in (see local dev-docs/feedback/20261013/LangHuan_Capsule反馈_20261013.md C0/C7):
 
 * No ``Other`` / "none of the above" option is ever emitted — when the correct
   option is missing, models pick Other only ~5% of the time, so the option is

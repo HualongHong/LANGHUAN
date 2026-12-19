@@ -2,7 +2,7 @@
 
 抽取自 Lit-Scout-Harvester ``core/config_loader.py``（LangHuan Phase 2 P2）。
 
-设计红线（docs/INTEGRATION_PLAN.md §4）：本模块 **import 时无任何副作用** ——
+设计红线（本地开发文档 dev-docs/INTEGRATION_PLAN.md §4，不随包分发）：本模块 **import 时无任何副作用** ——
 不读 .env、不 chdir、不改 ``os.environ``。.env 加载必须通过显式调用
 :func:`load_env` 完成；是否沿用"import 即加载"的遗留行为由技能侧 shim 决定
 （LSH 的 shim 选择保留，见 ``lit_scout_harvester/core/config_loader.py``）。

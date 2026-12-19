@@ -3,7 +3,7 @@
 从各成员技能抽取的通用能力，按技能 zip 构建时 vendor 进分发包，
 运行时自包含、不依赖包索引。
 
-模块规划（抽取顺序见 docs/INTEGRATION_PLAN.md 第 6 节）：
+模块规划（抽取顺序见本地开发文档 dev-docs/INTEGRATION_PLAN.md 第 6 节，不随包分发）：
 
 - ``agentkit.llm``         【已实现 P1a】LLM provider 注册表 + 统一客户端
                            （缓存/重试/fallback/用量统计）+ 响应清洗 +

@@ -40,7 +40,7 @@ Lit-Scout-Harvester 两段式标注（annotation → llm 主段；decision → l
 - **角色分配下拉**：标注/决策两个角色槽，选项按 Python 侧同语义过滤——未启用/reserved 的条目标注原因并禁用，决策角色额外要求 supportsLogprobs；无效选择即时报错并阻止保存。
 - **保存/放弃**：草稿本地暂存，保存走 settings 原子 mutate（revision 围栏）；服务端校验拒绝时保留草稿。复位（reset）等价于 unset，回落到 cordis.patch.yml 组合默认值。
 
-> 截图位：卡片 UI 验证截图待补（`docs/` 下留存后在此引用）。
+> 截图位：卡片 UI 验证截图待补（公开说明截图后续存放于仓库根 `docs/images/` 并在此引用）。
 >
 > 前提：图形卡片走双版本探测（见「版本兼容」一节）——0.1.x 需 canonical 安装形态（服务端 installSection 注册依赖 schemastery schema）；0.2.x Host 自动服务含 volatile 字段的 Config，同样需 canonical 形态（link: 开发安装下 providers.json 同步照常、卡片不渲染）。花名册行 id 必须是 `langhuan`（0.2.x 命名空间 = entry id）。卡片渲染还依赖组合里已含 `@deepseek-ai/dsh-client-ui-settings`（web/desktop 出厂组合均含）。
 

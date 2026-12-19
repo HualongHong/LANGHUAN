@@ -1,6 +1,7 @@
 """LangHuan 环境体检（doctor）：运行前置 + 凭证卫生一键检查。
 
 检查组（对应 BACKLOG P2 登记项）：
+  0. host      操作系统/发行版识别（UOS 走 Linux 兼容路径并给出提示）
   1. python    解释器版本 >= 3.14（套件统一基线）
   2. venv      各技能 .venv 存在且可执行（缺失给重建提示，不判失败——技能
                可经 agent_bridge 零 key 运行）
@@ -12,6 +13,7 @@
                密钥即 FAIL
   5. hosts     各宿主插件目录可见性提示（仅存在性：dsh/kimi/workbuddy/trae）
   6. origins   技能形态/宿主插件形态同名技能检测（只读，不自动停用）
+  6b. manifest 源码与已安装 langhuan-* 技能的 SKILL.md 唯一且位于包根
   7. platforms OpenDataLab 体系平台可达性/凭据（MinerU flash 端点、Sciverse
                key 指纹与 /meta-catalog 探测、Dianshi MCP SSO token 与 tools/list
                探测、magic-pdf 本地档可用性）及 MinerU 当日配额看板——
@@ -28,6 +30,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import platform
 import re
 import stat
 import subprocess
@@ -53,6 +56,43 @@ def emit(level: str, group: str, msg: str) -> None:
     _findings.append((level, group, msg))
     if not _json_output:
         print(f"[{level:<4}] {group:<8} {msg}")
+
+
+def _read_os_release(path: Path = Path("/etc/os-release")) -> dict[str, str]:
+    values: dict[str, str] = {}
+    try:
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "=" not in line or line.lstrip().startswith("#"):
+                continue
+            key, _, value = line.partition("=")
+            values[key.strip()] = value.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return values
+
+
+def check_host(os_release_path: Path = Path("/etc/os-release")) -> None:
+    system = platform.system()
+    release = _read_os_release(os_release_path) if system == "Linux" else {}
+    distro_id = release.get("ID", "").lower()
+    distro_name = release.get("NAME", "")
+    distro_version = release.get("VERSION_ID", "")
+    if system == "Linux" and (
+        distro_id in {"uos", "uniontech", "deepin"}
+        or "uos" in distro_name.lower()
+        or "uniontech" in distro_name.lower()
+    ):
+        label = distro_name or "UOS"
+        if distro_version:
+            label = f"{label} {distro_version}"
+        emit("OK", "host", f"{label}（UOS 兼容路径：Python 3.14+、venv、无头 OpenCV）")
+    elif system == "Linux":
+        label = distro_name or "Linux"
+        if distro_version:
+            label = f"{label} {distro_version}"
+        emit("INFO", "host", f"{label}；未识别为 UOS，按通用 Linux 支持路径运行")
+    else:
+        emit("INFO", "host", f"{system}；按对应平台支持路径运行")
 
 
 def check_python() -> None:
@@ -397,6 +437,75 @@ def check_duplicate_skills(
             emit("INFO", "origins", f"{host}: 未发现插件技能；共享 {len(shared)} / 宿主 {len(local)}")
 
 
+_MANIFEST_SKIP_DIRS = {
+    ".venv", "venv", ".git", "__pycache__", ".pytest_cache", ".mypy_cache",
+    "node_modules", "dist", "output", ".langhuan-backups",
+}
+
+
+def _find_skill_md_rels(skill_dir: Path) -> list[str]:
+    found: list[str] = []
+    for current, dirs, files in os.walk(skill_dir, followlinks=False):
+        current_path = Path(current)
+        dirs[:] = sorted(
+            d for d in dirs
+            if d not in _MANIFEST_SKIP_DIRS
+            and not (current_path / d).is_symlink()
+            and not (hasattr(current_path / d, "is_junction") and (current_path / d).is_junction())
+        )
+        for name in files:
+            if name.lower() == "skill.md":
+                found.append((current_path / name).relative_to(skill_dir).as_posix())
+    return sorted(found)
+
+
+def _skill_md_problem(skill_dir: Path) -> Optional[str]:
+    found = _find_skill_md_rels(skill_dir)
+    root_md = skill_dir / "SKILL.md"
+    if found != ["SKILL.md"] or not root_md.is_file() or root_md.is_symlink():
+        return f"{skill_dir.name}: SKILL.md 须唯一且在根目录（检出 {found or '无'}）"
+    return None
+
+
+def check_skill_manifests(
+    skills_dir: Optional[Path] = None,
+    repo_skills_dir: Optional[Path] = None,
+) -> None:
+    """只读检查源码与已安装 langhuan-* 技能的 SKILL.md 唯一且位于根目录。"""
+    repo = repo_skills_dir or (ROOT / "skills")
+    repo_dirs = []
+    if repo.is_dir():
+        repo_dirs = [
+            p for p in sorted(repo.iterdir())
+            if p.is_dir() and not p.name.startswith(".") and _find_skill_md_rels(p)
+        ]
+    repo_problems = [msg for d in repo_dirs if (msg := _skill_md_problem(d))]
+    if repo_problems:
+        for msg in repo_problems:
+            emit("WARN", "manifest", f"源码技能入口异常：{msg}")
+    elif repo_dirs:
+        emit("OK", "manifest", f"源码技能入口：{len(repo_dirs)} 个技能均为根目录唯一 SKILL.md")
+
+    installed = skills_dir or Path(
+        os.environ.get("LANGHUAN_SKILLS_DIR", Path.home() / ".agents" / "skills")
+    )
+    if not installed.is_dir():
+        emit("INFO", "manifest", f"已安装技能目录不存在（跳过）：{installed}")
+        return
+    inst_dirs = [
+        p for p in sorted(installed.iterdir())
+        if p.name.startswith("langhuan-") and p.is_dir() and not p.is_symlink()
+    ]
+    if not inst_dirs:
+        emit("INFO", "manifest", f"已安装目录暂无 langhuan-* 技能：{installed}")
+        return
+    inst_problems = [msg for d in inst_dirs if (msg := _skill_md_problem(d))]
+    for msg in inst_problems:
+        emit("WARN", "manifest", f"已安装技能入口异常：{msg}")
+    if not inst_problems:
+        emit("OK", "manifest", f"已安装技能入口：{len(inst_dirs)} 个 langhuan-* 技能均为根目录唯一 SKILL.md")
+
+
 def check_hosts() -> None:
     for name, path, desc in HOST_HINTS:
         if path.exists():
@@ -415,12 +524,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     _findings.clear()
     if not args.json:
         print("LangHuan doctor — 环境体检（凭证只显示末 4 位指纹，不回显明文）\n")
+    check_host()
     check_python()
     check_venvs()
     env_slots = check_creds()
     check_settings(env_slots)
     check_hosts()
     check_duplicate_skills()
+    check_skill_manifests()
     if args.offline:
         emit("INFO", "platforms", "--offline：跳过 MinerU/Sciverse/Dianshi 网络探测")
     else:

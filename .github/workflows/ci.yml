@@ -45,6 +45,7 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install -r skills/lit-scout-harvester/requirements-agent.txt
+          python -m pip install -r skills/peer-collab-strategizer/requirements.txt
           python -m pip install ./libs/agentkit build poetry-core setuptools
       - name: Test agentkit
         working-directory: libs
@@ -57,6 +58,14 @@ jobs:
       - name: Report Lit Scout Harvester test failures
         if: steps.lsh-tests.outcome == 'failure'
         run: python scripts/report_junit_failure.py ${{ runner.temp }}/lsh-junit.xml
+      - name: Test Peer Collab Strategizer
+        id: pcs-tests
+        working-directory: skills/peer-collab-strategizer
+        continue-on-error: true
+        run: python -B -m pytest tests -q --junitxml=${{ runner.temp }}/pcs-junit.xml
+      - name: Report Peer Collab Strategizer test failures
+        if: steps.pcs-tests.outcome == 'failure'
+        run: python scripts/report_junit_failure.py ${{ runner.temp }}/pcs-junit.xml
       - name: Test repository scripts and manifest integrations
         id: scripts-tests
         continue-on-error: true

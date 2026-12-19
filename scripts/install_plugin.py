@@ -140,12 +140,37 @@ def validate_archive(path: Path) -> None:
                     file_paths.add(collision_key)
             if seen.get("skill.md") is not False or seen.get("manifest.json") is not False:
                 raise InstallError(f"技能包缺 SKILL.md 或 MANIFEST.json: {path}")
+            nested_skill_mds = sorted(
+                k for k, is_dir in seen.items()
+                if not is_dir and k != "skill.md" and PurePosixPath(k).name == "skill.md"
+            )
+            if nested_skill_mds:
+                raise InstallError(
+                    f"技能包内 SKILL.md 必须唯一且位于根目录，检出嵌套入口: {nested_skill_mds[:5]}"
+                )
     except (OSError, zipfile.BadZipFile) as exc:
         raise InstallError(f"无法读取技能包 {path}: {exc}") from exc
 
 
 def _safe_mode(info: zipfile.ZipInfo) -> int:
     return (info.external_attr >> 16) & 0o777
+
+
+def _assert_single_skill_md(root: Path) -> None:
+    found: list[str] = []
+    for current, dirs, files in os.walk(root, followlinks=False):
+        current_path = Path(current)
+        dirs[:] = [
+            name for name in dirs
+            if not (current_path / name).is_symlink()
+            and not (hasattr(current_path / name, "is_junction") and (current_path / name).is_junction())
+        ]
+        for name in files:
+            if name.lower() == "skill.md":
+                found.append((current_path / name).relative_to(root).as_posix())
+    root_md = root / "SKILL.md"
+    if sorted(found) != ["SKILL.md"] or not root_md.is_file() or root_md.is_symlink():
+        raise InstallError(f"技能目录内 SKILL.md 必须唯一且位于根目录: {sorted(found)}")
 
 
 def extract_archive(path: Path, staging: Path) -> None:
@@ -171,6 +196,7 @@ def extract_archive(path: Path, staging: Path) -> None:
             mode = _safe_mode(info)
             if mode:
                 target.chmod(mode)
+    _assert_single_skill_md(staging)
 
 
 def _is_directory_redirect(path: Path) -> bool:
@@ -438,6 +464,7 @@ def install(args: argparse.Namespace) -> None:
                 managed_files=managed[member],
                 backup_root=backup_root / f"{SKILL_PREFIX}{member}",
             )
+            _assert_single_skill_md(destination)
             log(f"已安装 {SKILL_PREFIX}{member}")
             if backup is not None:
                 log(f"已备份 {retired} 个废弃包文件 → {backup}")

@@ -67,6 +67,11 @@ Step 8  按模板结构组装输出，填写 §六"综合评估与交接"。
 
 检索式使用真实可用语法（`""` 精确匹配、`site:`、`filetype:`、`-` 排除）。执行时将 `{变量}` 替换为实际值。
 
+> **检索与采集工具纪律（防跑偏、防限流中断）**：
+> - 关键词组合先用 `python scripts/build_search_queries.py --name ... --affiliation ... --topic ...` 生成结构化方案；调学术 MCP 时用其 `mcp_short_queries` 短查询组，不塞长串关键词；候选论文须过 `filter_candidates.py` 相关性门槛后再入锚点，被拒项保留在 `rejected_low_relevance` 供审计。
+> - OpenAlex 作者/作品数据用 `scripts/fetch_openalex.py`（规范 `author.id` filter、编码与预算退避内置）；多源题录补全/交叉核对用 `scripts/enrich_works.py --query ...` 或 `--doi ...`（单源 429/403/超时隔离降级，`source_reports` 完整记录各源成败，ResearchGate 固定标「仅人工核验」）；生成终稿前把各采集 JSON 传给 `agent_run.py coverage --source-json ... --report <报告>` 回写首页来源覆盖矩阵。
+> - 长 PDF / 网页全文取证先 `extract-sections --toc` 再按 `--query` 定位（保留页码、受 `--max-chars` 约束），不整篇硬读。
+
 ### 5.1 区块一：同领域团队地图（候选团队识别，8 组）
 
 | # | 目标 | 检索式示例 | 策略类别 |

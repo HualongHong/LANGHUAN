@@ -98,6 +98,15 @@ python scripts/tune_schema.py --annotations labels.csv --wos your_data.wos \
   --schema my_schema.json --n 100 --output-dir output/tuning_my_schema
 ```
 
+**零 key 纯题录解析与运行回执（`--parse-only`）**：不需要任何 LLM（连桥接工单也不需要）时，用 `--parse-only` 只跑本地题录解析流水线并落盘运行回执（供 PCS 等下游技能核验）：
+
+```bash
+python -B scripts/agent_run.py --input your_cnki_or_wanfang.txt --config config/cnki.yaml \
+  --parse-only --source-db CNKI --workdir ./lit_parse
+```
+
+支持 WOS plaintext、CNKI Refworks/中文标签（含全角冒号）、万方/维普中文标签与 RIS 导出；`--source-db` 显式指定导出库（`CNKI`/`万方`/`维普`/`WOS`）。产物 CSV 与 `<workdir>/receipts/langhuan-lit-scout-harvester*.json` 全部写入 `--workdir`，stdout 保持单个 JSON 摘要。注意 `--disable-llm` 仅关翻译/摘要切分（抽取模块仍可能需 key），纯零 key 解析请用 `--parse-only`。
+
 ### 2.4 由宿主 Agent 的模型驱动（零 API 成本，推荐 Agent 使用）
 
 不需要任何 API key：流水线把每个 LLM 请求写成**工单**，由当前 Agent 自己的模型
@@ -195,6 +204,5 @@ LLM 客户端一律依赖注入，这两个模块自身不发起任何真实 API
 - [`config/CONFIG_GUIDE.md`](config/CONFIG_GUIDE.md) — 配置项说明
 - [`references/MULTI_MODEL_SETUP.md`](references/MULTI_MODEL_SETUP.md) — 多 LLM 供应商与 fallback 配置
 - [`references/LOOP_ENGINEERING.md`](references/LOOP_ENGINEERING.md) — 反馈迭代闭环
-- [`references/MIGRATION_v0.1_to_v0.2.md`](../../dev-docs/archive/lit-scout-harvester/MIGRATION_v0.1_to_v0.2.md) — v0.1 → v0.2 迁移指南（已归档至 dev-docs/archive/，本地不入库）
 - [`references/MODULE_DEV.md`](references/MODULE_DEV.md) / [`PROJECT_BRIEF.md`](PROJECT_BRIEF.md) — 模块开发与项目任务书（开发视图）
 - [`environment.md`](environment.md) — Agent 环境快照与重建步骤（含 `requirements-agent.txt`）

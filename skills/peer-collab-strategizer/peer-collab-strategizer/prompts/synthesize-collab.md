@@ -109,7 +109,7 @@
 ```
 GET https://pub.orcid.org/v3.0/{orcid}/record        （Header: Accept: application/json）
 GET https://api.openalex.org/authors/orcid:{orcid}
-GET https://api.openalex.org/works?filter=authorships.author.id:{id},publication_year:2024-2026
+GET https://api.openalex.org/works?filter=author.id:{id},publication_year:2024-2026
 ```
 
 ### 5.2 论文数据库检索（用于 S/T 象限：技术路线与替代团队，D1 类）

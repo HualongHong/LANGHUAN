@@ -261,14 +261,39 @@ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe -B scripts/agent_run.py --help
 """
 
 
+def _assert_unique_root_skill_md(root: Path) -> None:
+    """Ensure a staged skill tree has exactly one SKILL.md and it sits at root."""
+    manifests = sorted(
+        (p for p in root.rglob("*") if p.is_file() and p.name.lower() == "skill.md"),
+        key=lambda p: p.as_posix(),
+    )
+    expected = root / "SKILL.md"
+    if len(manifests) != 1 or manifests[0].resolve() != expected.resolve():
+        found = [p.relative_to(root).as_posix() for p in manifests]
+        raise RuntimeError(f"技能包内 SKILL.md 必须唯一且位于根目录，实际检出: {found}")
+
+
+def _manifest_paths(staging: Path, spec: SkillSpec) -> dict:
+    paths = {}
+    if (staging / "scripts").is_dir():
+        paths["scripts"] = "scripts"
+    if (staging / "agentkit").is_dir():
+        paths["agentkit"] = "agentkit"
+    if (staging / "templates").is_dir():
+        paths["templates"] = "templates"
+    else:
+        for name in spec.dirs:
+            candidate = Path(name) / "templates"
+            if (staging / candidate).is_dir():
+                paths["templates"] = candidate.as_posix()
+                break
+    return paths
+
+
 def _apply_green_install(spec: SkillSpec, staging: Path, notes: List[str]) -> None:
     """绿包形态补充：install.sh + 缺失时生成最小根 README。"""
     install_sh = staging / "install.sh"
     skill_md = "SKILL.md"
-    for candidate in staging.iterdir():
-        if candidate.is_dir() and (candidate / "SKILL.md").is_file():
-            skill_md = f"{candidate.name}/SKILL.md"
-            break
     install_sh.write_text(
         _INSTALL_SH.format(name=spec.name, skill_md=skill_md), encoding="utf-8", newline="\n"
     )
@@ -321,6 +346,7 @@ def build_skill_zip(
         leaked = [p for p in staging.rglob("*") if p.is_file() and p.name == ".env"]
         if leaked:
             raise RuntimeError(f"暂存区检出 .env，已中止: {leaked}")
+        _assert_unique_root_skill_md(staging)
 
         wheel_name = wheel_sha = None
         if spec.wheel:
@@ -344,6 +370,8 @@ def build_skill_zip(
             "built_at": datetime.now(timezone.utc).isoformat(),
             "generator": "agentkit.packaging",
             "skill": {"name": spec.name, "version": spec.version, "kind": spec.kind},
+            "entry": "SKILL.md",
+            "paths": _manifest_paths(staging, spec),
             "agentkit": {"version": version, "layout": "agentkit/ 位于 zip 根（与 scripts/ 平级）"},
             "wheel": {"name": wheel_name, "sha256": wheel_sha} if wheel_name else None,
             "notes": notes,

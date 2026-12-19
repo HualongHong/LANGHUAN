@@ -47,6 +47,10 @@ invariants:
     rule: dev-docs/DEV_LOG.md 非空，且最新条目日期不早于最近一次 git 提交日期（近似校验「先写 DEV_LOG 再提交」，同日视为通过）。
     check: "test -s dev-docs/DEV_LOG.md && python3 -B -c \"import re,subprocess,sys; t=subprocess.run(['git','log','-1','--format=%cs'],capture_output=True,text=True).stdout.strip(); d=re.findall(r'## (20\\d\\d-\\d\\d-\\d\\d)', open('dev-docs/DEV_LOG.md',encoding='utf-8').read()); sys.exit(0 if (d and max(d)>=t) else 1)\""
 
+  - id: docs-boundary
+    rule: 根 docs/ 只放公开用户说明书等文档并上传 git（不被 .gitignore 忽略），dev-docs/ 放开发过程文档不上传 git（被 .gitignore 排除且 git 不跟踪其中任何文件）。
+    check: 'git check-ignore -q dev-docs/DEV_LOG.md && test -z "$(git ls-files dev-docs)" && ! git check-ignore -q docs/USER_GUIDE.md'
+
 state_queries:
   - id: members
     ask: 套件当前有哪些成员、什么版本与状态

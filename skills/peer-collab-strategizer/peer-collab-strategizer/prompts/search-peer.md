@@ -45,13 +45,13 @@
    - a) **纳入清单**：PI 及核心成员（ORCID iD + 归属判定规则——重点判定 **PI 个人成果 vs 团队成果**：PI 在其他单位的挂职/兼职成果是否计入、挂名大科学计划论文如何标注）；
    - b) **排除清单**：易混淆对象（同名学者、PI 的校级兼职平台、已毕业离组人员的现单位成果），逐项注明排除理由。
    后续检索命中的成果若归属排除清单对象，一律不得计入，须在相应维度标注"已排除-非本团队成果"（注明命中来源与排除依据）。
-2. **Step 2 ORCID 聚合（首选路径）**：按 §五.1 对每个 `{ORCID 列表}` 中的 iD 执行 record 拉取与 works 聚合，产出团队成果聚合底稿（模板维度 1.0 导入区）。
+2. **Step 2 ORCID 聚合（首选路径）**：优先调用封装脚本而非临时拼 HTTP：`python scripts/fetch_team_orcid.py --iid <iD1> [<iD2>...] --out <workdir>/orcid.json`（支持单成员失败隔离与 `source_reports`）；随后按 §五.1 核对规则聚合，产出团队成果聚合底稿（模板维度 1.0 导入区）。若成员 ORCID 公开 `works=0`，不得直接把空壳当主底稿——用 `python scripts/fetch_openalex.py --orcid <iD> --name <姓名> --affiliation <机构> --topic <主题> --out <workdir>/openalex.json --workdir <workdir>`：脚本会自动识别空壳并降级到 OpenAlex + 姓名/机构/主题消歧，输出 `candidate_table` 消歧表与候选排除理由；任务明确要求或涉及中文文献覆盖时，必须同时用 LSH `agent_run.py --parse-only --source-db <CNKI/万方/维普> --workdir <同一 workdir>` 解析官方导出题录（或在首页明确标 LSH 未运行及原因）。
 3. **Step 3 OpenAlex 交叉验证**：按 §五.2 对每个 iD 做作者-机构映射与团队级聚合；与 ORCID 结果比对，**差异项（一边有一边无的成果）逐条登记**——ORCID 覆盖不全（无 iD 成员、未挂 iD 成果）是常态，差异清单转 GAP + SD-XX 代检（设定书 §7.2）。
-4. **Step 4 逐维搜索**：按 §五.3 的六个维度顺序执行搜索策略；对高价值命中（A/B 级信源）二次深挖（顺藤检索合作方、项目公示附件、设备清单）。
+4. **Step 4 逐维搜索**：先用 `python scripts/build_search_queries.py --name <姓名> --affiliation <机构> [--affiliation <别名>] --topic <主题1> --topic <主题2>` 生成检索方案：WebSearch 用 `websearch_queries` 精确短语组合；**学术 MCP 只跑 `mcp_short_queries` 短查询**，禁止把 5–7 个关键词拼成长句丢给 MCP（极易召回无关领域论文）。MCP/WebSearch 返回的候选论文先落成本地 JSON，再运行 `python scripts/filter_candidates.py --input <候选.json> --name <姓名> --affiliation <机构别名> --topic <主题词> --out <workdir>/filtered.json` 过滤：只有 `accepted` 可进入锚点底稿，`rejected_low_relevance` 仅作排除审计（保留理由）；若 `no_reliable_result=true` 须在报告写明「无可靠结果」并改走精确 `author.id` 重检或登记 SD，**严禁把低分候选硬塞进报告**。遇到报奖 PDF / 长网页 PDF 等 noisy 文档，先 `agent_run.py extract-sections --input <文件> --toc` 看目录，再 `extract-sections --input <文件> --query 互花米草 --query 成活率 --max-chars 3000` 抽取带页码片段（不得整篇读入后拿首段无关项目凑数，保留页码/节标题写入证据锚点）。
 5. **Step 5 锚点提取与评级**：逐条判定信源等级（A/B/C/D）、数据类别归属（D1-D6）、置信度初标（基准见 §六）。
 6. **Step 6 交叉验证与冲突处置**：关键事实寻找第二独立信源；两个 A 级信源矛盾时暂停该维度、生成"矛盾报告"。
 7. **Step 7 ResearchGate 人工核验（如需要）**：仅在 ORCID/OpenAlex 覆盖明显不全且 RG 可能有补充信息时，按 §五.4 生成**人工核验引导**（不是自动化检索），交宿主在核验步骤用 FetchURL 人工核对 RG 主页。
-8. **Step 8 缺口登记与组装输出**：搜不到、搜不全的信息登记 GAP（全局连续编号，接续 Phase 1 已用编号）；付费墙触发 SD-XX；严格按 `templates/phase2-peer.md` 结构输出，编号 `P-[维度简称]-[序号]`（P-成果 / P-演化 / P-网络 / P-平台 / P-在研 / P-关键人）。
+8. **Step 8 缺口登记与组装输出**：搜不到、搜不全的信息登记 GAP（全局连续编号，接续 Phase 1 已用编号）；付费墙触发 SD-XX；严格按 `templates/phase2-peer.md` 结构输出，编号 `P-[维度简称]-[序号]`（P-成果 / P-演化 / P-网络 / P-平台 / P-在研 / P-关键人）。填写 `0.2 身份消歧候选表`（可直接嵌入 `fetch_openalex.py` 输出的 `candidate_table`）并用 `agent_run.py coverage --source-json <workdir>/openalex.json --source-json <workdir>/enrich.json --report <本报告路径>` 生成首页证据区块（技能回执 + 来源覆盖矩阵，未用/失败源与中文缺口在首页可见）。
 
 ## 五、搜索策略
 
@@ -75,11 +75,13 @@ ORCID 公共 API 为官方公开接口，**免 key、JSON 输出**，团队成�
 
 OpenAlex 免 key，弥补 ORCID 以人为主、团队级聚合弱的粒度缺陷。
 
+> **强制优先使用已测封装脚本**：`python scripts/fetch_openalex.py --author-id <A...> --year-from 2020 --out <workdir>/oa.json --workdir <workdir>`（内部走 `agentkit.openalex`：filter 键白名单与 URL 编码、`author.id` 规范化、缓存、配额跟踪、`Retry-After` 与最大等待预算超预算 fail-soft；失败也会写含 `source_reports` 的结构化 JSON）。需要 Crossref/PubMed/Semantic Scholar 交叉补全时用 `python scripts/enrich_works.py --doi <DOI> --out <workdir>/enrich.json --workdir <workdir>`（单源 429/超时自动降级隔离，所有失败进 `source_reports`，ResearchGate 固定标「仅人工核验」不静默缺席）。下面的裸 URL 仅用于理解接口语义，手工 FetchURL 时必须完整 URL 编码；禁止临时写无重试无缓存的一次性 Python/curl 脚本导致 exit 1 无结构化结果。
+
 - **作者解析**：`GET https://api.openalex.org/authors/orcid:{orcid}` → 取得 OpenAlex author `id`、机构隶属（last_known_institutions）、主题（topics/x_concepts）、引用指标（h_index、works_count、cited_by_count）。
-- **作品列表**：`GET https://api.openalex.org/works?filter=authorships.author.id:{openalex_author_id},publication_year:2020-2026&per-page=200`（翻页用 `cursor=*`）。
+- **作品列表**：`GET https://api.openalex.org/works?filter=author.id:{openalex_author_id},publication_year:2020-2026&per-page=200`（翻页用 `cursor=*`）。
 - **团队级聚合**：
   1. 主题分布：`group_by=topics.id` 或按 concepts 统计方向主线；
-  2. **合作网络**：`filter=authorships.author.id:{id}` 结果中提取其他署名作者的机构，构建共著边列表（合作方团队/机构 × 合著数）；
+  2. **合作网络**：`filter=author.id:{id}` 结果中提取其他署名作者的机构，构建共著边列表（合作方团队/机构 × 合著数）；
   3. 引用影响：h_index、cited_by_count 与领域均值对照（均值属 D 级类比，须标注）。
 - **与 ORCID 交叉**：逐人比对两边作品清单；差异项登记（ORCID 有 OpenAlex 无 / 反之），差异率 > 20% 时该成员成果谱系标"覆盖不全，须 SD-XX 代检"。
 
@@ -94,7 +96,7 @@ OpenAlex 免 key，弥补 ORCID 以人为主、团队级聚合弱的粒度缺陷
 | 1-1 | ORCID record 拉取 | `GET https://pub.orcid.org/v3.0/{orcid}/record`（Header: `Accept: application/json`） | 【ORCID】 |
 | 1-2 | ORCID works 聚合 | `GET https://pub.orcid.org/v3.0/{orcid}/works` → put-code 详情逐个核对 | 【ORCID】 |
 | 1-3 | OpenAlex 作者解析 | `GET https://api.openalex.org/authors/orcid:{orcid}` | 【OpenAlex】 |
-| 1-4 | OpenAlex 作品与主题 | `works?filter=authorships.author.id:{id}&group_by=topics.id` | 【OpenAlex】 |
+| 1-4 | OpenAlex 作品与主题 | `works?filter=author.id:{id}&group_by=topics.id` | 【OpenAlex】 |
 | 1-5 | 团队方向论文（库内补充） | CNKI/WoS：`AU=({PI姓名}) AND AD=({依托机构}) AND TS=({技术方向})` | 【论文】 |
 | 1-6 | 项目/基金立项 | `"{PI姓名}" site:nsfc.gov.cn 批准`；`"{目标团队名称}" ("重点研发计划" OR "重大项目") 立项` | 【政策】 |
 

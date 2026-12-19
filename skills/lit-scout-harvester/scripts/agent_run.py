@@ -100,7 +100,8 @@ from lit_scout_harvester.core.module_loader import build_modules  # noqa: E402
 from lit_scout_harvester.core.output_writer import OutputWriter  # noqa: E402
 from lit_scout_harvester.core.pipeline import PipelineScheduler  # noqa: E402
 from lit_scout_harvester.modules.network_builder import NetworkBuilderModule  # noqa: E402
-from lit_scout_harvester.parsers.data_source import load_records  # noqa: E402
+from lit_scout_harvester.parsers.data_source import detect_source_db, load_records  # noqa: E402
+from agentkit.receipt import safe_name_part, utc_now_iso, write_receipt  # noqa: E402
 from lit_scout_harvester.utils.citation import TOOL_VERSION  # noqa: E402
 
 BRIDGE_MODES = ("collect", "apply")
@@ -145,6 +146,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--concurrency", type=int, default=None, help="Override global.max_concurrency")
     parser.add_argument("--disable-llm", action="store_true", help="Disable translation and abstract segmentation")
     parser.add_argument("--no-citation", action="store_true", help="Do not write CITATION.md")
+    parser.add_argument(
+        "--parse-only",
+        action="store_true",
+        help="Zero-LLM bibliographic parse: disable translation, segmentation and LLM extractors/prescreen so runs need no API key",
+    )
+    parser.add_argument(
+        "--source-db",
+        default=None,
+        help="Label the source database of an export file (CNKI / 万方 / 维普 / WOS...); recorded in summary and run receipt",
+    )
     parser.add_argument(
         "--resume",
         action="store_true",
@@ -394,7 +405,8 @@ def _run_in_workdir(
     else:
         # Let the config load; _ensure_api_key() rejects placeholder keys only
         # when the run actually needs an LLM.
-        os.environ.setdefault("DEEPSEEK_API_KEY", "missing-api-key")
+        if not str(os.environ.get("DEEPSEEK_API_KEY") or "").strip():
+            os.environ["DEEPSEEK_API_KEY"] = "missing-api-key"
 
     try:
         config = load_config(str(config_path))
@@ -433,6 +445,17 @@ def _run_in_workdir(
         config.modules["term_extractor"] = module
         if "term_extractor" not in requested:
             requested.append("term_extractor")
+    if args.parse_only:
+        config.skeleton.translate_to_chinese = False
+        config.skeleton.segment_abstract = False
+        disabled_llm = []
+        for name in (*EXTRACTOR_MODULES, "prescreen"):
+            module = config.modules.get(name)
+            if module is not None and getattr(module, "enabled", False):
+                module.enabled = False
+                disabled_llm.append(name)
+        if disabled_llm:
+            warnings.append(f"--parse-only disabled LLM modules: {', '.join(disabled_llm)}")
     schemas = _resolve_schema_paths(config, args.extract_schema, warnings)
 
     if args.mode in BRIDGE_MODES:
@@ -500,6 +523,12 @@ def _run_in_workdir(
     if args.limit is not None:
         records = records[: args.limit]
     summary["records"] = len(records)
+    source_db_label = detect_source_db(str(input_path), config.skeleton.datasource, explicit=args.source_db)
+    summary["source_db"] = source_db_label
+    summary["source_db_declared"] = bool(args.source_db)
+    summary["chinese_records"] = sum(
+        1 for r in records if re.search(r"[\u4e00-\u9fff]", str(r.get("TI") or ""))
+    )
 
     async def _run():
         try:
@@ -544,10 +573,82 @@ def _run_in_workdir(
     return summary
 
 
+def _write_run_receipt(args: argparse.Namespace, captured: Dict[str, Any], started_at: str) -> None:
+    """Persist run receipt(s) under <workdir>/receipts/ without touching stdout contract."""
+    workdir = Path(args.workdir).expanduser().resolve()
+    summary = captured.get("summary") or {}
+    if args.dry_run:
+        status = "dry-run"
+    elif "summary" in captured:
+        status = "partial" if args.mode in BRIDGE_MODES and args.mode == "collect" else "success"
+    else:
+        status = "failed"
+
+    raw_outputs = summary.get("outputs") or {}
+    out_values = list(raw_outputs.values()) if isinstance(raw_outputs, dict) else list(raw_outputs) if isinstance(raw_outputs, list) else []
+    rel_outputs: List[str] = []
+    for value in out_values:
+        p = Path(str(value)).expanduser().resolve()
+        rel_outputs.append(p.relative_to(workdir).as_posix() if p.is_relative_to(workdir) else p.name)
+
+    input_path = Path(args.input).expanduser().resolve() if args.input else None
+    source_db = summary.get("source_db") or args.source_db
+    if not source_db and input_path and input_path.is_file():
+        try:
+            source_db = detect_source_db(str(input_path), "auto_detect", explicit=None)
+        except Exception:
+            source_db = None
+
+    extra: Dict[str, Any] = {}
+    for key in ("chinese_records", "errored", "flagged"):
+        if isinstance(summary.get(key), int):
+            extra[key] = summary[key]
+
+    common = dict(
+        status=status,
+        version=TOOL_VERSION,
+        mode=args.mode,
+        started_at=started_at,
+        inputs=[input_path] if input_path else [],
+        outputs=rel_outputs,
+        record_count=summary.get("records") if isinstance(summary.get("records"), int) else None,
+        source_db=source_db,
+        extra=extra or None,
+        error=captured.get("error"),
+    )
+    write_receipt(workdir, "langhuan-lit-scout-harvester", **common)
+    if source_db:
+        per_source = workdir / "receipts" / f"langhuan-lit-scout-harvester-{safe_name_part(str(source_db))}.json"
+        write_receipt(workdir, "langhuan-lit-scout-harvester", dest=per_source, **common)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """Parse arguments, run one pass, and print the JSON summary on stdout."""
+    for stream in (_sys.stdout, _sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     args = build_parser().parse_args(argv)
-    return run_entry(args, run)
+    started_at = utc_now_iso()
+    captured: Dict[str, Any] = {}
+
+    def _wrapped(a: argparse.Namespace) -> Dict[str, Any]:
+        try:
+            result = run(a)
+            captured["summary"] = result
+            return result
+        except Exception as exc:
+            captured["error"] = f"{type(exc).__name__}: {exc}"
+            raise
+
+    rc = run_entry(args, _wrapped)
+    if args.list_jobs is None:
+        try:
+            _write_run_receipt(args, captured, started_at)
+        except Exception as exc:
+            _sys.stderr.write(f"[receipt] 写入 LSH 运行回执失败: {exc}\n")
+    return rc
 
 
 if __name__ == "__main__":

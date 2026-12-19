@@ -298,3 +298,9 @@ def test_stale_path_that_became_user_directory_is_never_recursively_deleted(tmp_
     assert moved == 0
     assert backup is None
     assert (destination / "legacy/keep.txt").read_text(encoding="utf-8") == "user data"
+
+
+def test_archive_rejects_nested_skill_md_entries(tmp_path):
+    archive = make_skill_zip(tmp_path / "nested-skill.zip", {"inner/SKILL.md": "# nested\n"})
+    with pytest.raises(installer.InstallError, match="SKILL.md"):
+        installer.validate_archive(archive)

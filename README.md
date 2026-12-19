@@ -1,6 +1,8 @@
 # 琅嬛 LangHuan Suite
 
 > 面向 Agent 的文献与科研证据处理技能套件。名称取自「琅嬛福地」典故——典藏珍宝之地。
+>
+> 使用说明书见 [docs/USER_GUIDE.md](docs/USER_GUIDE.md)（安装、密钥配置、五个技能上手与故障排查）。
 
 [![suite](https://img.shields.io/badge/suite-0.1.0--dev-blue)](suite.yaml)
 [![python](https://img.shields.io/badge/python-%3E%3D3.14-3776AB?logo=python&logoColor=white)](suite.yaml)
@@ -58,10 +60,21 @@ python scripts/install_plugin.py install
 # 只需在这一个文件里填 API key（DeepSeek / MiniMax / Qwen / OpenAlex 邮件占位）
 vim ~/.agents/skills/langhuan.env
 
-# 重启宿主 Agent（DSH / Kimi / TRAE / Codex）即可按 triggers 唤起 4 个技能
+# 重启宿主 Agent（DSH / Kimi / TRAE / Codex）即可按 triggers 唤起 5 个技能
 ```
 
-key 管理是**单入口**的：中央文件 `~/.agents/skills/langhuan.env` 经**硬链接**分发给各 `langhuan-*/.env`——改中央文件即实时改全部，无需同步操作；若硬链接失效（跨卷/文件被复制），跑一次 `python scripts/install_plugin.py sync-env` 重建。不填 key 也能运行：技能自动走 agent_bridge 零 key 模式（模型调用由宿主 Agent 完成）。升级会保留中央密钥、LSH 用户版 `config/providers.json` 和未知数据文件；安装器拒绝路径穿越、链接/junction、特殊文件、Windows/macOS 路径冲突及超限归档；全部包解压校验成功后才开始安装，重复安装会跳过内容未变的文件。上一版清单中有、但新版已删除的包文件会移至 `.langhuan-backups/<安装批次>/`，不会静默删除；损坏或越界的旧清单会在写入前中止升级。
+key 管理是**单入口**的：中央文件 `~/.agents/skills/langhuan.env` 经**硬链接**分发给各 `langhuan-*/.env`——改中央文件即实时改全部，无需同步操作；若硬链接失效（跨卷/文件被复制），或文件系统不支持硬链接而自动退化为复制，跑一次 `python scripts/install_plugin.py sync-env` 重建同步。不填 key 也能运行：技能自动走 agent_bridge 零 key 模式（模型调用由宿主 Agent 完成）。升级会保留中央密钥、LSH 用户版 `config/providers.json` 和未知数据文件；安装器拒绝路径穿越、链接/junction、特殊文件、Windows/macOS 路径冲突及超限归档；全部包解压校验成功后才开始安装，重复安装会跳过内容未变的文件。上一版清单中有、但新版已删除的包文件会移至 `.langhuan-backups/<安装批次>/`，不会静默删除；损坏或越界的旧清单会在写入前中止升级。
+
+### UOS（统信）支持
+
+UOS V20/V25（amd64/arm64）按 Linux 兼容路径支持：统一 Python 安装器、硬链接凭据分发、无头 OpenCV 与三平台相同的测试矩阵。要求 Python **3.14+**；UOS 仓库若只提供旧版 Python，请先通过 python.org、uv 或源码安装 3.14，再执行：
+
+```bash
+python3.14 scripts/install_plugin.py install
+python3.14 scripts/doctor.py --offline
+```
+
+APA 使用 `opencv-python-headless`，不依赖桌面 libGL；fastText 仍为可选增强。拥有 UOS 机器时可注册 GitHub self-hosted runner（标签 `uos`），手动运行 `.github/workflows/uos-selfhosted.yml` 执行同一套测试与构建；主 CI 不引入第三方 UOS 容器镜像。
 
 ### 方式二补充：宿主插件形态（设置卡片 / 配置同步）
 
@@ -108,7 +121,7 @@ python workbuddy-plugin/scripts/sync_workbuddy_models.py --dry-run   # 预览
 python workbuddy-plugin/scripts/sync_workbuddy_models.py             # 实跑后完全退出并重启 WorkBuddy
 ```
 
-各宿主的契约调研笔记见 `dev-docs/research/{trae,workbuddy,kimi}-plugin-contract.md`（本地调研笔记，不入库）。
+各宿主的接入契约与配置细节见对应插件目录的 `README.zh.md` 与 `INSTALL.zh.md`（宿主契约调研笔记属开发过程记录，本地留存不随仓库发布）。
 
 ### 方式二：从源码构建
 
@@ -120,7 +133,7 @@ python build_plugin.py verify                     # 零回归比对
 python scripts/build_host_plugin.py               # 构建 WorkBuddy/Trae 宿主插件包到 dist/
 ```
 
-运行基线：Python **>= 3.14**（四个技能 venv 统一 3.14.7，见 AGENTS.md）。
+运行基线：Python **>= 3.14**（各技能统一 Python 3.14 基线，见 `suite.yaml`）。
 
 ### 技能形态 vs 插件形态（避免重复命中）
 
@@ -128,7 +141,7 @@ python scripts/build_host_plugin.py               # 构建 WorkBuddy/Trae 宿主
 
 | 形态 | 安装方式 | 出现位置 |
 |---|---|---|
-| 技能形态 | `scripts/install_plugin.sh` → `~/.agents/skills/langhuan-*` | 所有读该目录的宿主（DSH、Kimi Code…） |
+| 技能形态 | `python scripts/install_plugin.py install` → `~/.agents/skills/langhuan-*` | 所有读该目录的宿主（DSH、Kimi Code…） |
 | 插件形态 | 各宿主个人插件（上文 Trae/WorkBuddy/Kimi Work 三节） | 仅该宿主 |
 
 两者并存时触发词会**重复命中**（2026-11-08 三端实装均遇到）。取舍原则：
@@ -137,7 +150,7 @@ python scripts/build_host_plugin.py               # 构建 WorkBuddy/Trae 宿主
   `skill-config.json` 的 `disabledSkills`；WorkBuddy 在插件/技能页开关）；
 - **绝不要删除** `~/.agents/skills/langhuan-lit-scout-harvester/`——中央
   `langhuan.env` 与各技能 `.env` 的硬链接、`config/providers.json` 都在这棵树里，
-  删了所有宿主的 key 通道一起断（可用 `install_plugin.sh` 的 `sync-env` 修复，但没必要走这一遭）。
+  删了所有宿主的 key 通道一起断（可用 `python scripts/install_plugin.py sync-env` 修复，但没必要走这一遭）。
 
 运行 `python3 scripts/doctor.py --offline` 的 `origins` 组可只读检查 WorkBuddy/TRAE 的共享技能、
 宿主技能和插件技能是否同名重叠，并识别 TRAE `skill-config.json` 的 `disabledSkills`。
@@ -174,9 +187,11 @@ cd ../skills/lit-scout-harvester && python -B -m pytest tests -q
 
 ```
 LangHuan/
-├── skills/            # 四个成员技能（各自 SKILL.md + 源码 + tests）
+├── skills/            # 五个成员技能（各自 SKILL.md + 源码 + tests）
 ├── libs/agentkit/     # 共享层（构建时 vendor 进各 zip）
-├── dist/              # 构建产物（skill zip）
+├── docs/              # 公开用户文档（用户说明书等，随仓库上传 git）
+├── dev-docs/          # 开发过程文档（本地维护，已被 .gitignore 排除，不上传 git）
+├── dist/              # 构建产物（skill zip，本地生成不入库）
 ├── scripts/           # 仓库工具脚本
 ├── build_plugin.py    # 统一构建 + freeze/verify
 └── suite.yaml         # 成员清单与构建参数（事实来源）

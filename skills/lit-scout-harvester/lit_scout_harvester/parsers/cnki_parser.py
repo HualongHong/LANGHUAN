@@ -1,8 +1,9 @@
-"""CNKI plaintext parser.
+"""CNKI / 万方 / 维普 plaintext parser.
 
-Supports two common CNKI export formats:
+Supports three common Chinese-database export formats (official export files only):
 - **Refworks** tag-based format (RT / A1 / T1 / JF / YR / K1 / AB / ...).
-- **Custom** Chinese-label format (``【题名】``, ``【作者】``, ...).
+- **Custom** Chinese-label format (``【题名】`` / ``【作者】`` 或带冒号的 ``题名：`` / ``作者单位：`` 等万方、维普标签).
+- **RIS** tag-based format (``TY  - JOUR`` / ``AU  -`` / ``TI  -`` / ``ER  -``，万方/维普/NoteExpress 常见导出).
 
 Records are yielded as dictionaries keyed by the same internal field codes used
 for WOS records (``TI``, ``AU``, ``AB``, ``SO``, ``PY``, ...). CNKI-specific
@@ -52,23 +53,106 @@ _REFWORKS_LIST_TAGS = {"AU", "AF"}
 # Custom Chinese-label format
 # ---------------------------------------------------------------------------
 
+def _label_re(labels: tuple) -> re.Pattern:
+    alt = "|".join(re.escape(x) for x in labels)
+    # 括号形式（【题名】xxx）冒号可省；裸标签（题名：xxx）必须紧跟冒号，避免「作者单位：」被「作者」前缀吞掉。
+    return re.compile(
+        rf"^[\s]*(?:[【\[]\s*(?:{alt})\s*[】\]]\s*[:：]?\s*|(?:{alt})\s*[:：]\s*)(.*)$",
+        re.UNICODE,
+    )
+
+
 _CUSTOM_LABEL_PATTERNS = [
-    (re.compile(r"^[\s]*[【\[]?题名[】\]]?[\s]*(?:[:：]\s*)?(.*)$", re.UNICODE), "TI"),
-    (re.compile(r"^[\s]*[【\[]?标题[】\]]?[\s]*(?:[:：]\s*)?(.*)$", re.UNICODE), "TI"),
-    (re.compile(r"^[\s]*[【\[]?作者[】\]]?[\s]*(?:[:：]\s*)?(.*)$", re.UNICODE), "AU"),
-    (re.compile(r"^[\s]*[【\[]?机构[】\]]?[\s]*(?:[:：]\s*)?(.*)$", re.UNICODE), "AF"),
-    (re.compile(r"^[\s]*[【\[]?单位[】\]]?[\s]*(?:[:：]\s*)?(.*)$", re.UNICODE), "AF"),
-    (re.compile(r"^[\s]*[【\[]?来源[】\]]?[\s]*(?:[:：]\s*)?(.*)$", re.UNICODE), "SO"),
-    (re.compile(r"^[\s]*[【\[]?刊名[】\]]?[\s]*(?:[:：]\s*)?(.*)$", re.UNICODE), "SO"),
-    (re.compile(r"^[\s]*[【\[]?年[】\]]?[\s]*(?:[:：]\s*)?(.*)$", re.UNICODE), "PY"),
-    (re.compile(r"^[\s]*[【\[]?年份[】\]]?[\s]*(?:[:：]\s*)?(.*)$", re.UNICODE), "PY"),
-    (re.compile(r"^[\s]*[【\[]?关键词[】\]]?[\s]*(?:[:：]\s*)?(.*)$", re.UNICODE), "DE"),
-    (re.compile(r"^[\s]*[【\[]?摘要[】\]]?[\s]*(?:[:：]\s*)?(.*)$", re.UNICODE), "AB"),
-    (re.compile(r"^[\s]*[【\[]?语言[】\]]?[\s]*(?:[:：]\s*)?(.*)$", re.UNICODE), "LA"),
-    (re.compile(r"^[\s]*[【\[]?基金[】\]]?[\s]*(?:[:：]\s*)?(.*)$", re.UNICODE), "raw_fund"),
-    (re.compile(r"^[\s]*[【\[]?中图分类号[】\]]?[\s]*(?:[:：]\s*)?(.*)$", re.UNICODE), "raw_clc_class"),
-    (re.compile(r"^[\s]*[【\[]?DOI[】\]]?[\s]*(?:[:：]\s*)?(.*)$", re.UNICODE), "DI"),
+    # 复合标签在前，避免与「作者」「单位」等前缀重叠
+    (_label_re(("作者单位", "作者机构", "通讯作者单位", "通讯作者机构")), "AF"),
+    (_label_re(("机构", "单位", "作者地址", "通讯地址")), "AF"),
+    (_label_re(("题名", "标题", "篇名", "论文题目")), "TI"),
+    (_label_re(("作者",)), "AU"),
+    (_label_re(("期刊名称", "期刊来源", "文献来源", "期刊", "刊名", "来源", "出处")), "SO"),
+    (_label_re(("出版年", "发表年份", "年份", "年")), "PY"),
+    (_label_re(("关键词",)), "DE"),
+    (_label_re(("摘要",)), "AB"),
+    (_label_re(("语言", "语种")), "LA"),
+    (_label_re(("基金项目", "资助基金", "基金")), "raw_fund"),
+    (_label_re(("中图分类号",)), "raw_clc_class"),
+    (_label_re(("DOI", "doi")), "DI"),
 ]
+
+
+# ---------------------------------------------------------------------------
+# RIS format (万方 / 维普 / NoteExpress 常见导出)
+# ---------------------------------------------------------------------------
+
+_RIS_TAG_RE = re.compile(r"^([A-Z][A-Z0-9])\s{0,2}-\s?(.*)$")
+_RIS_TAG_MAP = {
+    "TY": "PT", "AU": "AU", "A1": "AU", "AF": "AF", "AD": "AF",
+    "TI": "TI", "T1": "TI", "JF": "SO", "JO": "SO", "JA": "SO", "T2": "SO",
+    "PY": "PY", "Y1": "PY", "DA": "PD", "AB": "AB", "N2": "AB",
+    "KW": "DE", "DO": "DI", "SN": "SN", "LA": "LA",
+}
+_RIS_LIST_FIELDS = {"AU", "AF", "DE"}
+
+
+def _parse_ris(lines: List[str]) -> Iterator[Dict[str, Any]]:
+    record: Dict[str, Any] = {}
+    current_field: Optional[str] = None
+
+    for raw_line in lines:
+        line = raw_line.rstrip("\r\n")
+        if not line.strip():
+            continue
+        m = _RIS_TAG_RE.match(line)
+        if not m:
+            if current_field and current_field in record:
+                cont = line.strip()
+                if current_field in _RIS_LIST_FIELDS and record[current_field]:
+                    record[current_field][-1] = f"{record[current_field][-1]} {cont}"
+                elif current_field in _RIS_LIST_FIELDS:
+                    record[current_field] = [cont]
+                else:
+                    record[current_field] = f"{record.get(current_field, '')} {cont}".strip()
+            continue
+
+        tag, value = m.group(1), m.group(2).strip()
+        if tag == "TY":
+            if record:
+                yield from _emit_ris_record(record)
+            record = {}
+            current_field = None
+        elif tag == "ER":
+            yield from _emit_ris_record(record)
+            record = {}
+            current_field = None
+            continue
+
+        field = _RIS_TAG_MAP.get(tag)
+        current_field = field
+        if field is None:
+            continue
+        if tag in ("PY", "Y1"):
+            ym = re.search(r"(\d{4})", value)
+            value = ym.group(1) if ym else value
+        elif tag == "DO":
+            for prefix in ("https://doi.org/", "http://doi.org/", "doi:"):
+                if value.lower().startswith(prefix):
+                    value = value[len(prefix):].strip()
+                    break
+        if field in _RIS_LIST_FIELDS:
+            record.setdefault(field, []).append(value)
+        elif field in ("TI", "AB") and field in record and record[field]:
+            record[field] = f"{record[field]} {value}".strip()
+        else:
+            record[field] = value
+
+    if record:
+        yield from _emit_ris_record(record)
+
+
+def _emit_ris_record(record: Dict[str, Any]) -> List[Dict[str, Any]]:
+    cleaned = {k: v for k, v in record.items() if not (isinstance(v, list) and not v)}
+    if not cleaned or not (cleaned.get("TI") or cleaned.get("AU")):
+        return []
+    return [_post_process(cleaned)]
 
 
 # ---------------------------------------------------------------------------
@@ -135,6 +219,8 @@ def _detect_format(lines: List[str]) -> str:
         stripped = line.strip()
         if not stripped:
             continue
+        if _RIS_TAG_RE.match(stripped) and stripped[:2] == "TY":
+            return "ris"
         if stripped.startswith("RT ") or stripped.startswith("SR "):
             return "refworks"
         if stripped.startswith("【") or stripped.startswith("["):
@@ -285,6 +371,8 @@ def parse_cnki_plaintext(
     fmt = _detect_format(lines)
     if fmt == "refworks":
         yield from _parse_refworks(lines)
+    elif fmt == "ris":
+        yield from _parse_ris(lines)
     else:
         yield from _parse_custom(lines)
 

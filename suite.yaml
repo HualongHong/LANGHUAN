@@ -36,7 +36,7 @@ members:
     version: "1.1.1"
     status: released
     kind: content-skill                  # 纯 Markdown/JSON 资源目录 + scripts 工具集
-    skill_manifest: anchor-verify-strategizer/SKILL.md
+    skill_manifest: SKILL.md
     test_baseline: "lint_report 0 ERROR / 0 WARN"
 
   - name: peer-collab-strategizer

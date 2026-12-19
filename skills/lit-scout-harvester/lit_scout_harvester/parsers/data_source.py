@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -45,11 +46,15 @@ def detect_datasource(file_path: str) -> str:
         return "wos"
 
     head = "\n".join(text.splitlines()[:20]).upper()
+    if any(line.strip().startswith("TY ") and "-" in line for line in text.splitlines()[:10]):
+        return "cnki"  # RIS 导出走统一中文库/RIS 解析分支（输出同为 WOS 字段码）
     if "RT " in head[:1000] or "SR 1" in head[:1000]:
         return "cnki"
     if "FN WEB OF SCIENCE" in head or "PT " in head[:200]:
         return "wos"
-    if "【题名】" in text[:2000] or "题名:" in text[:2000] or "标题:" in text[:2000]:
+    if re.search(r"^[\s]*(?:[【\[]\s*(?:题名|标题|篇名)\s*[】\]]|(?:题名|标题|篇名)\s*[:：])", text[:2000], re.M):
+        return "cnki"
+    if "作者单位：" in text[:2000] and ("刊名" in text[:2000] or "期刊" in text[:2000]):
         return "cnki"
     stripped = text.lstrip()
     if stripped.startswith("{"):
@@ -80,6 +85,55 @@ def detect_datasource(file_path: str) -> str:
         ):
             return "openalex"
     return "wos"
+
+
+_SOURCE_DB_ALIASES = {
+    "cnki": "CNKI", "中国知网": "CNKI", "知网": "CNKI",
+    "wanfang": "万方", "万方": "万方", "万方数据": "万方",
+    "vip": "维普", "维普": "维普", "维普资讯": "维普",
+    "wos": "WOS", "web of science": "WOS",
+    "openalex": "OpenAlex", "pubmed": "PubMed",
+}
+
+
+def detect_source_db(
+    file_path: str,
+    datasource: str = "auto_detect",
+    explicit: Optional[str] = None,
+) -> str:
+    """Return canonical source-DB label (CNKI / 万方 / 维普 / WOS / OpenAlex / RIS / ...).
+
+    Explicit ``--source-db`` wins over content hints so users can label exports
+    that carry no vendor watermark (e.g. RIS files).
+    """
+    if explicit and str(explicit).strip().lower() not in ("", "auto"):
+        cleaned = " ".join(str(explicit).split())[:40]
+        return _SOURCE_DB_ALIASES.get(cleaned.casefold(), _SOURCE_DB_ALIASES.get(cleaned, cleaned))
+
+    path = Path(file_path)
+    text = ""
+    for encoding in ("utf-8", "gbk"):
+        try:
+            text = path.read_text(encoding=encoding, errors="replace")[:20000]
+            break
+        except Exception:
+            continue
+    head_lower = text[:8000].lower()
+    if "万方" in text[:8000] or "wanfang" in head_lower:
+        return "万方"
+    if "维普" in text[:8000] or "cqvip" in head_lower:
+        return "维普"
+    if any(line.strip().startswith("TY ") and "-" in line for line in text.splitlines()[:10]):
+        return "RIS"
+
+    ds = datasource if datasource and datasource != "auto_detect" else detect_datasource(file_path)
+    return {
+        "cnki": "CNKI",
+        "wos": "WOS",
+        "openalex": "OpenAlex",
+        "sciverse": "Sciverse",
+        "dianshi": "Dianshi",
+    }.get(ds, str(ds or "unknown"))
 
 
 def _load_native_records(

@@ -31,7 +31,7 @@ tunnels/
 *.db-wal
 *.db-shm
 
-# ---- 开发记录（本地维护，不入库）----
+# ---- 开发记录与反馈（本地维护，不入库；根 docs/ 为公开用户说明书目录，正常入库）----
 AGENTS.md
 dev-docs/
 feedback/

@@ -139,7 +139,7 @@ def test_duplicate_check_environment_overrides(tmp_path, capsys, monkeypatch):
 def _fake_doctor_checks(monkeypatch, platform_calls, python_level="OK"):
     monkeypatch.setattr(doctor, "_json_output", False)
     monkeypatch.setattr(doctor, "check_python", lambda: doctor.emit(python_level, "python", "fake"))
-    for name in ("check_venvs", "check_hosts", "check_duplicate_skills", "check_mineru_quota"):
+    for name in ("check_host", "check_venvs", "check_hosts", "check_duplicate_skills", "check_skill_manifests", "check_mineru_quota"):
         monkeypatch.setattr(doctor, name, lambda: None)
     monkeypatch.setattr(doctor, "check_creds", lambda: {})
     monkeypatch.setattr(doctor, "check_settings", lambda slots: None)
@@ -188,3 +188,65 @@ def test_doctor_online_mode_still_runs_platform_probe(tmp_path, capsys, monkeypa
     report = json.loads(capsys.readouterr().out)
     assert report["offline"] is False
     assert report["findings"][-1]["message"] == "fake network"
+
+
+def test_host_detects_uos_from_os_release(tmp_path, capsys, monkeypatch):
+    os_release = tmp_path / "os-release"
+    os_release.write_text('ID=uos\nNAME="UnionTech OS"\nVERSION_ID="20"\n', encoding="utf-8")
+    monkeypatch.setattr(doctor.platform, "system", lambda: "Linux")
+    doctor._findings.clear()
+
+    doctor.check_host(os_release)
+
+    out = capsys.readouterr().out
+    assert "[OK  ] host" in out
+    assert "UnionTech OS 20" in out
+    assert "UOS 兼容路径" in out
+
+
+def test_host_reports_generic_linux_without_uos(tmp_path, capsys, monkeypatch):
+    os_release = tmp_path / "os-release"
+    os_release.write_text('ID=debian\nNAME="Debian GNU/Linux"\nVERSION_ID="12"\n', encoding="utf-8")
+    monkeypatch.setattr(doctor.platform, "system", lambda: "Linux")
+    doctor._findings.clear()
+
+    doctor.check_host(os_release)
+
+    out = capsys.readouterr().out
+    assert "[INFO] host" in out
+    assert "未识别为 UOS" in out
+
+
+def test_check_skill_manifests_clean_and_problem_dirs(tmp_path):
+    repo = tmp_path / "repo-skills"
+    (repo / "good").mkdir(parents=True)
+    (repo / "good" / "SKILL.md").write_text("# good\n", encoding="utf-8")
+    (repo / "nested").mkdir()
+    (repo / "nested" / "SKILL.md").write_text("# root\n", encoding="utf-8")
+    (repo / "nested" / "inner").mkdir()
+    (repo / "nested" / "inner" / "SKILL.md").write_text("# dup\n", encoding="utf-8")
+    (repo / "nested" / ".venv" / "site").mkdir(parents=True)
+    (repo / "nested" / ".venv" / "site" / "SKILL.md").write_text("# ignored venv\n", encoding="utf-8")
+
+    installed = tmp_path / "installed"
+    (installed / "langhuan-good").mkdir(parents=True)
+    (installed / "langhuan-good" / "SKILL.md").write_text("# ok\n", encoding="utf-8")
+    (installed / "langhuan-bad").mkdir()
+
+    doctor._findings.clear()
+    doctor.check_skill_manifests(skills_dir=installed, repo_skills_dir=repo)
+    manifest_findings = [f for f in doctor._findings if f[1] == "manifest"]
+    warns = [m for level, _, m in manifest_findings if level == "WARN"]
+    assert len(warns) == 2
+    assert not any(".venv" in m for m in warns)
+    assert any("nested: SKILL.md" in m for m in warns)
+    assert any("langhuan-bad: SKILL.md" in m for m in warns)
+
+    doctor._findings.clear()
+    for sub in list((repo / "nested").rglob("SKILL.md")):
+        if sub != repo / "nested" / "SKILL.md":
+            sub.unlink()
+    (installed / "langhuan-bad" / "SKILL.md").write_text("# fixed\n", encoding="utf-8")
+    doctor.check_skill_manifests(skills_dir=installed, repo_skills_dir=repo)
+    manifest_findings = [f for f in doctor._findings if f[1] == "manifest"]
+    assert manifest_findings and all(level == "OK" for level, _, _ in manifest_findings)

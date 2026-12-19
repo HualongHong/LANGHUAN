@@ -13,7 +13,7 @@
   安装：拷入 ``~/.trae-cn/plugins/trae-user-upload/langhuan/<version>/`` 后重启，
   见 trae-plugin/agent-plugin-INSTALL.zh.md）
 
-清单 schema 取自 2026-11-08 实机验证通过的安装包（反馈 feedback/20261108），
+清单 schema 取自 2026-11-08 实机验证通过的安装包（实机反馈归档于本地 dev-docs/feedback/20261108），
 非推测。构建后内置密钥自检（等价 scripts/check_dist_secrets.py 规则）。
 
 用法::
@@ -125,8 +125,17 @@ def copy_skill(spec, dst: Path) -> None:
         elif path.is_dir() and not any(path.iterdir()):
             path.rmdir()
     assert_no_env(dst)
-    if not (dst / "SKILL.md").is_file():
-        raise SystemExit(f"技能 {spec.name} 缺 SKILL.md")
+    assert_single_skill_md(dst, f"技能 {spec.name}")
+
+
+def assert_single_skill_md(root: Path, label: str) -> None:
+    manifests = [
+        p for p in root.rglob("*")
+        if p.is_file() and p.name.lower() == "skill.md"
+    ]
+    if len(manifests) != 1 or manifests[0].resolve() != (root / "SKILL.md").resolve():
+        rels = sorted(p.relative_to(root).as_posix() for p in manifests)
+        raise SystemExit(f"{label} 的 SKILL.md 必须唯一且位于根目录，实际为: {rels}")
 
 
 def assert_no_env(root: Path) -> None:
@@ -167,8 +176,7 @@ def build_skills_dir(specs, dst: Path, extra_skills: dict[str, Path] | None = No
             shutil.rmtree(target)
         shutil.copytree(src, target, ignore=_ignore)
         assert_no_env(target)
-        if not (target / "SKILL.md").is_file():
-            raise SystemExit(f"额外技能 {skill_name} 缺 SKILL.md")
+        assert_single_skill_md(target, f"额外技能 {skill_name}")
         names.append(skill_name)
     return names
 
